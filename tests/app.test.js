@@ -6,10 +6,13 @@ const request = require('supertest');
 const { MongoMemoryReplSet } = require('mongodb-memory-server');
 const sharp = require('sharp');
 process.env.NODE_ENV = 'test';
+process.env.ENABLE_OWNER_PORTAL = 'true';
+process.env.ENABLE_ADMIN_PORTAL = 'true';
+process.env.ENABLE_HOST_PORTAL = 'true';
 process.env.MONGOMS_DOWNLOAD_DIR = path.join(__dirname, '../.cache/mongodb');
 process.env.SESSION_SECRET = 'test-only-secret-at-least-32-characters-long';
 process.env.DEMO_TAX_RATE = '0.1'; process.env.SERVICE_FEE_RATE = '0.05';
-for (const key of ['CLOUDINARY_CLOUD_NAME','COLOUD_NAME','SMTP_HOST','SMTP_USER','SMTP_PASS']) process.env[key] = '';
+for (const key of ['CLOUDINARY_CLOUD_NAME','COLOUD_NAME','SMTP_HOST','SMTP_PORT','SMTP_SECURE','SMTP_USER','SMTP_PASS','EMAIL','EMAIL_PASS','EMAIL_FROM','MAIL_FROM_EMAIL']) process.env[key] = '';
 let mongo, app, server, host, guest, other, admin, listing, tokenGuest, tokenHost, tokenOther, tokenAdmin;
 let User, Listing, Booking, Review, Payment;
 const password = 'Testing-stays-2026!';
@@ -17,9 +20,10 @@ const token = response => { const match = response.text.match(/name="csrf-token"
 const date = n => new Date(Date.now() + n * 86400000).toISOString().slice(0,10);
 const fields = { title: 'Coorg garden retreat', description: 'A peaceful garden retreat among coffee plantations.', location: 'Coorg', state: 'Karnataka', country: 'India', category: 'Farms', price: 2000, cleaningFee: 200, guests: 4, bedrooms: 2, bathrooms: 2, beds: 2, amenities: ['Wi-Fi','Kitchen'] };
 async function signIn(username) {
-  const agent = request.agent(app); const csrf = token(await agent.get('/login').expect(200));
-  await agent.post('/login').type('form').send({ _csrf: csrf, username, password }).expect(302);
-  return [agent, token(await agent.get('/dashboard').expect(200))];
+  const agent = request.agent(app), portal = username === 'host' || username === 'admin' ? '/admin/login' : '/login';
+  const csrf = token(await agent.get(portal).expect(200));
+  await agent.post(portal).type('form').send({ _csrf: csrf, username, password }).expect(302);
+  return [agent, token(await agent.get(username === 'host' || username === 'admin' ? '/admin/dashboard' : '/dashboard').expect(200))];
 }
 async function pending(agent, csrf, start=5, end=7) {
   const response = await agent.post(`/listings/${listing.id}/book`).type('form').send({ _csrf: csrf, checkIn: date(start), checkOut: date(end), guests: 2, total: 1 }).expect(302);
@@ -32,7 +36,7 @@ before(async () => {
   app = require('../app').createApp({ test: true });
   User = require('../models/user'); Listing = require('../models/listing'); Booking = require('../models/booking'); Review = require('../models/review'); Payment = require('../models/payment');
   await Promise.all(Object.values(mongoose.models).map(model => model.init()));
-  for(const username of ['host','guest','other','admin']) await User.register(new User({ username, email: `${username}@example.test`, role: ['admin','host'].includes(username) ? username : 'user' }), password);
+  for(const username of ['host','guest','other','admin']) await User.register(new User({ username, email: `${username}@example.test`, role: username === 'host' || username === 'admin' ? 'admin' : 'user' }), password);
   listing = await Listing.create({ ...fields, status:'approved', owner: (await User.findOne({username:'host'}))._id });
   [host,tokenHost] = await signIn('host'); [guest,tokenGuest] = await signIn('guest'); [other,tokenOther] = await signIn('other'); [admin,tokenAdmin] = await signIn('admin');
   server = app.listen(0, '127.0.0.1');
@@ -45,13 +49,13 @@ test('registration, hashed password, duplicate email and session persistence', a
   const user = await User.findOne({username:'new_guest'}).select('+hash +salt'); assert.equal(user.email,'new@example.test'); assert.ok(user.hash); assert.notEqual(user.hash,password);
   await agent.get('/profile').expect(200); await agent.get('/profile').expect(200);
   const second = request.agent(app), t = token(await second.get('/signup'));
-  await second.post('/signup').type('form').send({_csrf:t,username:'duplicate',email:'new@example.test',password,confirmPassword:password,displayName:'Other Guest',terms:'yes'}).expect(409);
+  await second.post('/signup').set('accept','application/json').type('form').send({_csrf:t,username:'duplicate',email:'new@example.test',password,confirmPassword:password,displayName:'Other Guest',terms:'yes'}).expect(409).expect(({body})=>assert.match(body.error,/email already exists/i));
   const t2 = token(await agent.get('/profile')); await agent.post('/logout').type('form').send({_csrf:t2}).expect(302); await agent.get('/profile').expect(302);
 });
 test('CSRF and anonymous / non-admin route protection', async () => {
   await guest.post('/profile').type('form').send({email:'bad@example.test'}).expect(403);
-  await request(app).get('/host').expect(302); await guest.get('/admin').expect(403); await guest.get('/listings/new').expect(302);
-  await guest.post(`/admin/listings/${listing.id}`).type('form').send({_csrf:tokenGuest,status:'archived'}).expect(403);
+  await request(app).get('/host').expect(404); await guest.get('/admin').expect(403); await guest.get('/listings/new').expect(404);
+  await guest.post(`/admin/action/properties/${listing.id}`).type('form').send({_csrf:tokenGuest,status:'archived'}).expect(403);
 });
 test('combined destination, category, capacity, amenity and price filters', async () => {
   const response = await request(app).get('/listings').query({q:'Karnataka',category:'Farms',guests:3,minPrice:1500,maxPrice:2500,amenity:'Wi-Fi',sort:'low'}).expect(200);
@@ -63,7 +67,8 @@ test('combined destination, category, capacity, amenity and price filters', asyn
 });
 test('property details, footer and account pages render without runtime errors', async () => {
   for(const url of ['/listings',`/listings/${listing.id}`,'/about','/help','/faq','/privacy','/terms','/cancellation','/contact','/forgot-password','/signup','/login','/health']) await request(app).get(url).expect(200);
-  for(const url of ['/profile','/become-host','/wishlist','/dashboard','/bookings']) await guest.get(url).expect(200);
+  for(const url of ['/profile','/wishlist','/dashboard','/bookings']) await guest.get(url).expect(200);
+  await guest.get('/become-host').expect(404);
   await admin.get('/admin').expect(200); await request(app).get('/missing').expect(404); await request(app).get('/listings/not-an-id').expect(400);
 });
 test('property create, validated image upload, edit without new image and ownership protection', async () => {
@@ -72,7 +77,7 @@ test('property create, validated image upload, edit without new image and owners
   for(const [key,value] of Object.entries(fields)) if(key !== 'amenities') upload = upload.field(`listing[${key}]`,String(value));
   const response = await upload.attach('image',png,{filename:'stay.png',contentType:'image/png'}).expect(302);
   const id = response.headers.location.split('/').pop(), created = await Listing.findById(id); assert.match(created.image.url,/\.webp$/); assert.equal(created.images.length,1);
-  await guest.post(`/listings/${id}?_method=PUT&_csrf=${tokenGuest}`).field('listing[title]','Intruder').expect(403);
+  await guest.post(`/listings/${id}?_method=PUT&_csrf=${tokenGuest}`).field('listing[title]','Intruder').expect(404);
   let edit = host.post(`/listings/${id}?_method=PUT&_csrf=${tokenHost}`); for(const [key,value] of Object.entries({...fields,title:'Updated coffee retreat'})) if(key !== 'amenities') edit = edit.field(`listing[${key}]`,String(value));
   await edit.expect(302); const updated = await Listing.findById(id); assert.equal(updated.title,'Updated coffee retreat'); assert.equal(updated.image.url,created.image.url);
   await host.post(`/listings?_csrf=${tokenHost}`).attach('image',Buffer.from('not image'),{filename:'fake.png',contentType:'image/png'}).expect(400);
@@ -85,46 +90,48 @@ test('wishlist uses set semantics and survives requests', async () => {
   await guest.post(`/listings/${listing.id}/wishlist`).set('accept','application/json').send({_csrf:tokenGuest,action:'remove'}).expect(200); assert.equal((await User.findById(user._id)).wishlist.length,0);
 });
 test('booking rejects past dates, invalid calendar dates, reversed dates, excessive guests and host self-booking', async () => {
-  for(const payload of [{checkIn:date(-1),checkOut:date(2),guests:1},{checkIn:date(5),checkOut:date(4),guests:1},{checkIn:date(5),checkOut:date(6),guests:9},{checkIn:'2030-02-30',checkOut:'2030-03-03',guests:1}]) await guest.post(`/listings/${listing.id}/book`).type('form').send({_csrf:tokenGuest,...payload}).expect(400);
-  await host.post(`/listings/${listing.id}/book`).type('form').send({_csrf:tokenHost,checkIn:date(5),checkOut:date(7),guests:1}).expect(400);
+  for(const payload of [{checkIn:date(-1),checkOut:date(2),guests:1},{checkIn:date(5),checkOut:date(4),guests:1},{checkIn:date(5),checkOut:date(6),guests:9},{checkIn:'2030-02-30',checkOut:'2030-03-03',guests:1}]) await guest.post(`/listings/${listing.id}/book`).set('accept','application/json').type('form').send({_csrf:tokenGuest,...payload}).expect(400);
+  await host.post(`/listings/${listing.id}/book`).set('accept','application/json').type('form').send({_csrf:tokenHost,checkIn:date(5),checkOut:date(7),guests:1}).expect(400);
 });
 test('backend pricing ignores submitted total and includes configured fees/tax', async () => {
   const id = await pending(guest,tokenGuest,20,22), booking = await Booking.findById(id); assert.equal(booking.pricing.subtotal,4000); assert.equal(booking.pricing.service,200); assert.equal(booking.pricing.tax,440); assert.equal(booking.pricing.total,4840);
   const response = await guest.get(`/bookings/${id}`).expect(200); assert.match(response.text,/Demonstration checkout/);
   await other.get(`/bookings/${id}`).expect(404); await host.get(`/bookings/${id}`).expect(200);
-  await guest.post(`/bookings/${id}/fail`).type('form').send({_csrf:tokenGuest}).expect(302); assert.equal(await Payment.countDocuments({booking:id}),0);
+  await guest.post(`/bookings/${id}/fail`).type('form').send({_csrf:tokenGuest}).expect(409); assert.equal(await Payment.countDocuments({booking:id}),0);
 });
 test('simultaneous overlapping checkout allows exactly one winner, no duplicate payment, cancellation releases dates', async () => {
   const id1 = await pending(guest,tokenGuest), id2 = await pending(other,tokenOther);
-  await guest.post(`/bookings/${id1}/confirm`).send({_csrf:tokenGuest}).expect(302);
-  await other.post(`/bookings/${id2}/confirm`).send({_csrf:tokenOther}).expect(302);
-  const approve = id => admin.post(`/admin/bookings/${id}/approve`).send({_csrf:tokenAdmin});
+  const approve = id => admin.post(`/admin/action/bookings/${id}`).send({_csrf:tokenAdmin,action:'approve'});
   const results = await Promise.all([approve(id1),approve(id2)]);
-  assert.deepEqual(results.map(r=>r.status).sort(),[302,409]);
-  const index = results.findIndex(r=>r.status===302), id = index ? id2 : id1, agent = index ? other : guest, csrf = index ? tokenOther : tokenGuest;
-  await approve(id).expect(302);
+  assert.deepEqual(results.map(r=>r.status),[302,302]);
+  const bookings = await Booking.find({_id:{$in:[id1,id2]}});
+  const confirmed = bookings.find(booking=>booking.status==='confirmed');
+  const rejected = bookings.find(booking=>booking.status==='rejected');
+  assert.ok(confirmed); assert.ok(rejected);
+  const guestUser = await User.findOne({ username: 'guest' });
+  const id = confirmed.id, agent = confirmed.user.equals(guestUser._id) ? guest : other, csrf = confirmed.user.equals(guestUser._id) ? tokenGuest : tokenOther;
   assert.equal(await Payment.countDocuments({booking:id}),1); assert.equal((await Booking.findById(id)).paid,false); assert.equal((await Listing.findById(listing.id)).reservations.length,1);
   const available = await request(app).get('/listings').query({checkIn:date(5),checkOut:date(7)}); assert.doesNotMatch(available.text,/Coorg garden retreat/);
   await agent.post(`/bookings/${id}/cancel`).type('form').send({_csrf:csrf}).expect(302); assert.equal((await Listing.findById(listing.id)).reservations.length,0); assert.equal((await Payment.findOne({booking:id})).status,'cancelled');
-  const loser = index ? guest : other, loserCsrf = index ? tokenGuest : tokenOther, loserId = index ? id1 : id2;
-  await approve(loserId).expect(302);
+  await approve(rejected.id).expect(409);
+  assert.equal((await Booking.findById(rejected.id)).status, 'rejected');
 });
 test('price changes invalidate pending quote, and archived property cannot be booked', async () => {
   const id = await pending(guest,tokenGuest,30,32); await Listing.updateOne({_id:listing.id},{$set:{price:2100}});
-  await guest.post(`/bookings/${id}/confirm`).send({_csrf:tokenGuest}).expect(302); await admin.post(`/admin/bookings/${id}/approve`).send({_csrf:tokenAdmin}).expect(409);
+  await admin.post(`/admin/action/bookings/${id}`).send({_csrf:tokenAdmin,action:'approve'}).expect(302); assert.equal((await Booking.findById(id)).status, 'rejected');
   await Listing.updateOne({_id:listing.id},{$set:{price:2000,status:'archived'}});
-  await guest.post(`/listings/${listing.id}/book`).type('form').send({_csrf:tokenGuest,checkIn:date(35),checkOut:date(36),guests:1}).expect(404);
+  await guest.post(`/listings/${listing.id}/book`).set('accept','application/json').type('form').send({_csrf:tokenGuest,checkIn:date(35),checkOut:date(36),guests:1}).expect(404);
   await Listing.updateOne({_id:listing.id},{$set:{status:'approved'}});
 });
 test('completed-stay reviews, duplicate prevention, editing and authorization', async () => {
   const user = await User.findOne({username:'guest'});
   const booking = await Booking.create({listing:listing._id,user:user._id,host:listing.owner,title:listing.title,checkIn:date(-5),checkOut:date(-3),guests:1,status:'completed',pricing:{total:2000}});
   const payload = {_csrf:tokenGuest,booking:booking.id,review:{rating:5,comment:'A lovely quiet stay.'}};
-  await guest.post(`/listings/${listing.id}/reviews`).send(payload).expect(302); await guest.post(`/listings/${listing.id}/reviews`).send(payload).expect(409);
+  await guest.post(`/listings/${listing.id}/reviews`).send(payload).expect(302); await guest.post(`/listings/${listing.id}/reviews`).set('accept','application/json').send(payload).expect(409).expect(({body})=>assert.match(body.error,/already reviewed this booking/i));
   const review = await Review.findOne({booking:booking.id});
   await other.post(`/listings/${listing.id}/reviews/${review.id}?_method=DELETE`).send({_csrf:tokenOther}).expect(403);
   await guest.post(`/listings/${listing.id}/reviews/${review.id}?_method=PUT`).send({_csrf:tokenGuest,review:{rating:4,comment:'Updated review after my stay.'}}).expect(302); assert.equal((await Review.findById(review.id)).rating,4);
-  await guest.post(`/listings/${listing.id}/reviews`).send({...payload,booking:new mongoose.Types.ObjectId()}).expect(403);
+  await guest.post(`/listings/${listing.id}/reviews`).set('accept','application/json').send({...payload,booking:new mongoose.Types.ObjectId()}).expect(403);
   await admin.post(`/listings/${listing.id}/reviews/${review.id}?_method=DELETE`).send({_csrf:tokenAdmin}).expect(302); assert.equal(await Review.countDocuments({_id:review.id}),0);
 });
 test('contact persistence, profile update, and unconfigured recovery response', async () => {
@@ -135,10 +142,10 @@ test('contact persistence, profile update, and unconfigured recovery response', 
 });
 test('admin suspension revokes sessions and moderation changes visibility', async () => {
   const u = await User.findOne({username:'other'});
-  await admin.post(`/admin/users/${u.id}`).send({_csrf:tokenAdmin,action:'suspend',reason:'Test moderation decision'}).expect(302); await other.get('/dashboard').expect(302);
-  await admin.post(`/admin/users/${u.id}`).send({_csrf:tokenAdmin,action:'restore'}).expect(302);
-  await admin.post(`/admin/listings/${listing.id}`).send({_csrf:tokenAdmin,status:'changes requested',reason:'Review required'}).expect(302); await guest.get(`/listings/${listing.id}`).expect(404);
-  await admin.post(`/admin/listings/${listing.id}`).send({_csrf:tokenAdmin,status:'approved'}).expect(403); await Listing.updateOne({_id:listing.id},{$set:{status:'approved'}});
+  await admin.post(`/admin/action/customers/${u.id}`).send({_csrf:tokenAdmin,action:'suspend',reason:'Test moderation decision'}).expect(302); await other.get('/dashboard').expect(302);
+  await admin.post(`/admin/action/customers/${u.id}`).send({_csrf:tokenAdmin,action:'restore'}).expect(302);
+  await admin.post(`/admin/action/properties/${listing.id}`).send({_csrf:tokenAdmin,action:'changes requested',reason:'Review required'}).expect(302); await guest.get(`/listings/${listing.id}`).expect(404);
+  await admin.post(`/admin/action/properties/${listing.id}`).send({_csrf:tokenAdmin,action:'approved'}).expect(302); await Listing.updateOne({_id:listing.id},{$set:{status:'approved'}});
 });
 test('password changes revoke other sessions and reset links are single-use', async () => {
   const [session,t] = await signIn('guest');
@@ -158,7 +165,10 @@ test('desktop/tablet/mobile browser interactions and screenshots', { timeout: 60
   const { chromium } = require('@playwright/test');
   const browser = await chromium.launch({headless:true});
   try {
-    const page = await browser.newPage(), errors = []; page.on('pageerror',error=>errors.push(error.message));
+    const page = await browser.newPage(), errors = [], consoleErrors = [], networkErrors = [];
+    page.on('pageerror',error=>errors.push(error.message));
+    page.on('console',message=>{ if(message.type()==='error') consoleErrors.push(message.text()); });
+    page.on('response',response=>{ if(response.status()>=400) networkErrors.push(`${response.status()} ${response.url()}`); });
     const base = `http://127.0.0.1:${server.address().port}`;
     for(const [name,width,height] of [['desktop',1440,1000],['tablet',768,1024],['mobile',390,844]]) {
       await page.setViewportSize({width,height}); await page.goto(base+'/listings'); await page.locator('.property-card').first().waitFor();
@@ -170,13 +180,16 @@ test('desktop/tablet/mobile browser interactions and screenshots', { timeout: 60
     await suggestion.click();await page.waitForURL(base+'/listings/'+listing.id);
     await page.goto(base+'/recent');await page.getByRole('heading',{name:listing.title}).waitFor();
     await page.goto(base+'/listings');
-    await page.getByRole('button',{name:'Menu',exact:true}).click(); await page.getByRole('link',{name:'Log in',exact:true}).click();
+    await page.getByRole('button',{name:'Menu',exact:true}).click(); await page.getByRole('link',{name:'Login',exact:true}).click();
     await page.getByLabel('Username or email',{exact:true}).fill('guest'); await page.getByLabel('Password',{exact:true}).fill(password); await page.getByRole('button',{name:'Log in',exact:true}).click(); await page.waitForURL('**/dashboard');
     await page.goto(base+'/listings'); await page.locator('.categories a').filter({hasText:'Farms'}).click(); await page.waitForFunction(()=>location.search.includes('category=Farms')); assert.ok(await page.locator('.property-card').count()>0);
     await page.locator('.heart').first().click(); await page.locator('.heart[aria-pressed=true]').first().waitFor();
     await page.getByLabel('Display nightly price after demo tax').check(); assert.match(await page.locator('#tax-caption').textContent(),/includes/);
-    await page.goto(base+`/listings/${listing.id}`); await page.getByLabel('Check-in',{exact:true}).fill(date(60)); await page.getByLabel('Check-out',{exact:true}).fill(date(62)); await page.getByRole('button',{name:'Review reservation'}).click(); await page.waitForURL(/\/bookings\//); await page.getByRole('button',{name:'Submit for verification'}).click(); await page.getByText('Pending verification',{exact:true}).waitFor();
+    await page.goto(base+`/listings/${listing.id}`); await page.getByLabel('Check-in',{exact:true}).fill(date(60)); await page.getByLabel('Check-out',{exact:true}).fill(date(62)); await page.getByRole('button',{name:'Reserve Now'}).click(); await page.waitForURL(/\/bookings\//); await page.locator('.page-heading .badge').filter({hasText:'Pending approval'}).waitFor();
+    await page.reload(); await page.locator('.page-heading .badge').filter({hasText:'Pending approval'}).waitFor();
     assert.deepEqual(errors,[]);
+    assert.deepEqual(consoleErrors,[]);
+    assert.deepEqual(networkErrors,[]);
   } finally { await browser.close(); }
 });
 test('discovery respects budget and planner edits require ownership', async () => {
@@ -194,36 +207,22 @@ test('discovery respects budget and planner edits require ownership', async () =
   assert.match((await traveler.get('/planner').expect(200)).text,/Morning arrival/);
   await host.post('/planner').type('form').send({...plan,_csrf:tokenHost,id:trip.id}).expect(404);
 });
-test('owner reviews a host application and customer cannot publish directly',async()=>{
-  const seededOwner=await User.findOne({username:'nobiowner'});seededOwner.username='platform_owner';await seededOwner.setPassword(password);await seededOwner.save();
-  const [owner,ownerToken]=await signIn('platform_owner');
-  const [candidate,t]=await signIn('guest');
-  await candidate.post('/listings').send({_csrf:t}).expect(403);
-  await candidate.post('/become-host').send({_csrf:t,name:'Travel Host',email:'guest@example.test',phone:'1234567890',city:'Coorg',state:'Karnataka',experience:'',propertyType:'Villa',reason:'I own a villa',terms:'yes'}).expect(302);
-  const application=await require('../models/application').findOne({user:(await User.findOne({username:'guest'})).id});
-  assert.equal(application.status,'pending');
-  await owner.get('/admin/settings').expect(200);
-  await owner.post('/admin/host-applications/'+application.id).send({_csrf:ownerToken,status:'approved'}).expect(302);
-  await candidate.get('/host').expect(200);
-  const pending=await Listing.create({...fields,title:'Hidden Beach Villa',owner:application.user});
-  await request(app).get('/listings/'+pending.id).expect(404);
-  assert.equal((await request(app).get('/listings/suggestions?q=Hidden')).body.length,0);
-  await candidate.post('/admin/listings/'+pending.id).send({_csrf:t,status:'approved'}).expect(403);
-  await owner.post('/admin/listings/'+pending.id).send({_csrf:ownerToken,status:'approved'}).expect(302);
-  assert.equal((await request(app).get('/listings/suggestions?q=Hidden')).body[0].label,'Hidden Beach Villa');
-});
-test('owner publishes immediately, host needs owner review, public discovery agrees on status',async()=>{
-  const [operator,csrf]=await signIn('platform_owner');
-  let upload=operator.post('/listings?_csrf='+csrf);
-  for(const [key,value] of Object.entries({...fields,title:'Owner catalog suite',price:1800}))if(key!=='amenities')upload=upload.field('listing['+key+']',String(value));
+test('administrator manages villa publication and public discovery',async()=>{
+  const [operator,csrf]=await signIn('admin');
+  await operator.get('/admin/villas/new').expect(200);
+  let upload=operator.post('/admin/villas/new?_csrf='+csrf);
+  for(const [key,value] of Object.entries({...fields,title:'Administrator catalog suite',price:1800,address:'Coffee Estate Road',additionalCharges:250,checkInTime:'14:00',checkOutTime:'11:00',cancellationPolicy:'Cancel at least 48 hours before check-in.'}))if(key!=='amenities')upload=upload.field('listing['+key+']',String(value));
+  for(const amenity of fields.amenities)upload=upload.field('listing[amenities]',amenity);
   const created=await upload.expect(302);
-  const id=created.headers.location.split('/').pop();
+  const id=(await Listing.findOne({title:'Administrator catalog suite'})).id;
   const property=await Listing.findById(id);
-  assert.equal(property.status,'approved');assert.equal(String(property.approvedBy),String(property.owner));
-  for(const suffix of ['','&maxPrice=2000','&category=Farms'])assert.match((await request(app).get('/listings?q=Owner+catalog+suite'+suffix).expect(200)).text,/Owner catalog suite/);
-  await operator.get('/owner/dashboard?section=properties').expect(200);
-  await operator.post('/admin/listings/'+id).send({_csrf:csrf,status:'unpublished'}).expect(302);
+  assert.equal(property.status,'approved');assert.equal(String(property.approvedBy),String(property.owner));assert.equal(property.additionalCharges,250);assert.equal(property.checkInTime,'14:00');
+  assert.equal(created.headers.location,'/admin/dashboard?section=properties');
+  await operator.get('/admin/villas/'+id+'/edit').expect(200);
+  for(const suffix of ['','&maxPrice=2000','&category=Farms'])assert.match((await request(app).get('/listings?q=Administrator+catalog+suite'+suffix).expect(200)).text,/Administrator catalog suite/);
+  await operator.get('/admin/dashboard?section=properties').expect(200);
+  await operator.post('/admin/action/properties/'+id).send({_csrf:csrf,action:'unpublished'}).expect(302);
   await request(app).get('/listings/'+id).expect(404);
-  await operator.post('/admin/listings/'+id).send({_csrf:csrf,status:'approved'}).expect(302);
+  await operator.post('/admin/action/properties/'+id).send({_csrf:csrf,action:'approved'}).expect(302);
   await request(app).get('/listings/'+id).expect(200);
 });

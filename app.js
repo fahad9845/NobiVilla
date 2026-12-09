@@ -11,6 +11,7 @@ const { rateLimit } = require('express-rate-limit');
 const User = require('./models/user');
 const { csrf } = require('./middleware');
 const { today } = require('./utils/pricing');
+const { publicErrorMessage } = require('./utils/request-errors');
 
 function createApp(options = {}) {
   const app = express();
@@ -39,7 +40,7 @@ function createApp(options = {}) {
   });
   app.use(passport.initialize()); app.use(passport.session());
   app.use((req, res, next) => {
-    Object.assign(res.locals, { currUser: req.user, success: req.flash('success'), error: req.flash('error'), title: 'NobiVilla · Find your next stay', csrfToken: '', config, today: today(),
+    Object.assign(res.locals, { currUser: req.user, success: req.flash('success'), error: req.flash('error'), title: 'NobiVilla · Find your next stay', csrfToken: '', config, portalFeatures: config.portals, today: today(),
       emailConfigured: require('./utils/notify').emailConfigured(),
       money: value => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(value || 0),
       date: value => value ? new Date(value).toISOString().slice(0, 10) : '', query: req.query });
@@ -51,12 +52,29 @@ function createApp(options = {}) {
     next();
   });
   app.use(csrf);
+  app.use((req, res, next) => {
+    const pathname = req.path.toLowerCase();
+    const portal = pathname.match(/^\/(owner|admin|host)(?:\/|$)/)?.[1];
+    const hostApplication = pathname === '/become-host' || pathname.startsWith('/become-host/');
+    const listingManagement =
+      pathname === '/listings/new' ||
+      (pathname === '/listings' && req.method === 'POST') ||
+      (/^\/listings\/[^/]+\/edit$/.test(pathname) && req.method === 'GET') ||
+      (/^\/listings\/[^/]+$/.test(pathname) && ['PUT', 'PATCH', 'DELETE'].includes(req.method));
+    const administratorListingManagement = listingManagement && req.user?.role === 'admin';
+    const disabled =
+      (portal && !config.portals[portal]) ||
+      (hostApplication || (listingManagement && !administratorListingManagement));
+    if (!disabled) return next();
+    res.set('Cache-Control', 'no-store');
+    return res.status(404).render('error', { err: { message: 'Page not found.' } });
+  });
   app.use((req,res,next)=>{
     if(req.user?.mustChangePassword && !['/logout','/profile/password'].includes(req.path) && !(req.method==='GET'&&req.path==='/profile'))return res.redirect('/profile');
     next();
   });
   const authLimiter = rateLimit({ windowMs: 15 * 60000, limit: options.test ? 1000 : 30, standardHeaders: 'draft-7', legacyHeaders: false, message: 'Too many attempts. Try again in 15 minutes.' });
-  app.use(['/login', '/owner/login', '/admin/login', '/host/login', '/signup', '/owner/reset-password', '/admin/reset-password', '/owner/security', '/owner/email-settings', '/owner/forgot-password', '/admin/forgot-password', '/host/forgot-password', '/forgot-password', '/reset-password', '/resend-verification', '/verify-email'], authLimiter);
+  app.use(['/login', '/admin/login', '/signup', '/admin/reset-password', '/admin/security', '/admin/email-settings', '/admin/forgot-password', '/forgot-password', '/reset-password', '/resend-verification', '/verify-email'], authLimiter);
   app.use(rateLimit({ windowMs: 60000, limit: options.test ? 5000 : 240, standardHeaders: 'draft-7', legacyHeaders: false }));
   app.get('/health', (req, res) => res.status(mongoose.connection.readyState === 1 ? 200 : 503).json({ status: mongoose.connection.readyState === 1 ? 'ok' : 'unavailable' }));
   app.get('/', (req, res) => res.redirect('/listings'));
@@ -66,17 +84,16 @@ function createApp(options = {}) {
   app.use('/', require('./routes/owner-tools'));
   app.use('/', require('./routes/portals'));
   app.use('/', require('./routes/user'));
-  app.use('/', require('./routes/hosting'));
   app.use('/planner', require('./routes/planner'));
   app.use('/', require('./routes/dashboard'));
   app.use('/', require('./routes/pages'));
   app.use((req, res) => res.status(404).render('error', { err: { message: 'Page not found.' } }));
   app.use((err, req, res, next) => {
     if (res.headersSent) return next(err);
-    let status = err.statusCode || 500, message = err.message;
-    if (err.name === 'CastError' || err.name === 'ValidationError' || err.name === 'MulterError') { status = 400; message = 'Invalid input or upload. Check the form and try again.'; }
-    if (err.name === 'UserExistsError') { status = 409; message = 'This username is already taken.'; }
-    if (err.code === 11000) { status = 409; message = err.keyPattern?.email ? 'An account with this email already exists.' : 'This record already exists. Use a different email or check your existing booking/review.'; }
+    let status = err.statusCode || 500;
+    if (err.code === 11000) status = 409;
+    if (err.name === 'CastError' || err.name === 'ValidationError' || err.name === 'MulterError') status = 400;
+    let message = publicErrorMessage(err, req);
     if (status >= 500) { console.error('Request failed:', err.name, err.code || ''); message = 'Something went wrong. Please try again.'; }
     if (req.get('accept') === 'application/json') return res.status(status).json({ error: message });
     res.status(status).render('error', { err: { message } });

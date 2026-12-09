@@ -2,11 +2,11 @@
 <section class="page-heading">
   <p class="eyebrow">YOUR ACCOUNT</p>
   <h1>A little about you.</h1>
-  <p>@<%= currUser.username %> · <span class="badge"><%= currUser.role === 'user' ? 'Customer' : currUser.role %></span><% if (emailConfigured) { %> · <span class="badge"><%= currUser.emailVerified ? 'Email verified' : 'Email unverified' %></span><% } %></p>
+  <p>@<%= currUser.username %> · <span class="badge"><%= currUser.role === 'user' ? 'Customer' : currUser.role %></span><% if (emailConfigured && currUser.role !== 'user') { %> · <span class="badge"><%= currUser.emailVerified ? 'Email verified' : 'Email unverified' %></span><% } %></p>
 </section>
-<% if (emailConfigured && !currUser.emailVerified) { %>
+<% if (emailConfigured && currUser.role !== 'user' && !currUser.emailVerified) { %>
   <div class="notice">
-    <strong>Verify your email address</strong> to submit bookings or host applications.
+    <strong>Verify your email address</strong> to confirm bookings.
     <form method="post" action="/resend-verification" class="inline-form">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>">
       <button type="submit" class="secondary">Resend verification email</button>

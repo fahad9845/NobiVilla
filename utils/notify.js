@@ -7,9 +7,9 @@ async function notify(user, message, href, eventKey) {
     ? await Notification.updateOne({ eventKey }, { $setOnInsert: { user, message, href } }, { upsert: true })
     : await Notification.create({ user, message, href });
   if ((!eventKey || result.upsertedCount) && emailConfigured()) {
-    const owner = await require('../models/user').findOne({_id:user,role:'superadmin',suspended:false,emailVerified:true,optionalEmails:{$ne:false}});
-    if (owner) {
-      try { await sendTemplated(owner.email,'NobiVilla owner notification',{heading:'Platform update',bodyLines:[message],ctaLabel:'Open owner dashboard',ctaUrl:config.baseUrl+'/owner/dashboard'}); }
+    const administrator = await require('../models/user').findOne({_id:user,role:'admin',suspended:false,emailVerified:true,optionalEmails:{$ne:false}});
+    if (administrator) {
+      try { await sendTemplated(administrator.email,'NobiVilla administrator notification',{heading:'Platform update',bodyLines:[message],ctaLabel:'Open administrator dashboard',ctaUrl:config.baseUrl+'/admin/dashboard'}); }
       catch { /* Persisted notification remains available even if delivery fails. */ }
     }
   }
@@ -20,23 +20,41 @@ function localMail() {
   return process.env.NODE_ENV !== 'production' && process.env.LOCAL_EMAIL_OUTBOX === 'true';
 }
 
+function smtpReadiness() {
+  const user = process.env.SMTP_USER || process.env.EMAIL || '';
+  const pass = process.env.SMTP_PASS || process.env.EMAIL_PASS || '';
+  const portValue = process.env.SMTP_PORT || '587';
+  const port = Number(portValue);
+  const secureValue = process.env.SMTP_SECURE;
+  const secure = secureValue === undefined || secureValue === '' ? port === 465 : secureValue === 'true';
+  const missing = [];
+  if (!user) missing.push('SMTP_USER (or legacy EMAIL)');
+  if (!pass) missing.push('SMTP_PASS (or legacy EMAIL_PASS)');
+  if (!Number.isInteger(port) || ![465, 587].includes(port)) return { user, pass, host: process.env.SMTP_HOST || (user || pass ? 'smtp.gmail.com' : ''), port, secure, missing, error: 'SMTP_PORT must be 465 or 587.' };
+  if (secureValue && !['true', 'false'].includes(secureValue)) return { user, pass, host: process.env.SMTP_HOST || (user || pass ? 'smtp.gmail.com' : ''), port, secure, missing, error: 'SMTP_SECURE must be true or false.' };
+  if (secure !== (port === 465)) return { user, pass, host: process.env.SMTP_HOST || (user || pass ? 'smtp.gmail.com' : ''), port, secure, missing, error: 'Use SMTP_PORT=587 with SMTP_SECURE=false, or SMTP_PORT=465 with SMTP_SECURE=true.' };
+  const host = process.env.SMTP_HOST || (user || pass ? 'smtp.gmail.com' : '');
+  if (!host) missing.push('SMTP_HOST');
+  return { user, pass, host, port, secure, missing, error: '' };
+}
+
 function emailConfigured() {
-  return localMail() || Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+  const settings = smtpReadiness();
+  return localMail() || (!settings.missing.length && !settings.error);
 }
 
 function smtpOptions() {
-  const port = Number(process.env.SMTP_PORT || 587);
-  const secure = process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : port === 465;
-  if (![465, 587].includes(port) || secure !== (port === 465)) throw new Error('Invalid SMTP security configuration.');
+  const settings = smtpReadiness();
+  if (settings.missing.length || settings.error) throw new Error('SMTP configuration is incomplete or invalid.');
   return {
-    host: process.env.SMTP_HOST,
-    port,
-    secure,
-    requireTLS: !secure,
+    host: settings.host,
+    port: settings.port,
+    secure: settings.secure,
+    requireTLS: !settings.secure,
     tls: { rejectUnauthorized: true },
     connectionTimeout: 10000,
     socketTimeout: 15000,
-    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
+    auth: { user: settings.user, pass: settings.pass }
   };
 }
 
@@ -52,10 +70,10 @@ function transport() {
 }
 
 function fromAddress() {
-  const address = process.env.MAIL_FROM_EMAIL || process.env.EMAIL_FROM || process.env.SMTP_USER;
+  const address = process.env.MAIL_FROM_EMAIL || process.env.EMAIL_FROM || process.env.SMTP_USER || process.env.EMAIL;
   const name = (process.env.MAIL_FROM_NAME || 'NobiVilla').replace(/["\r\n]/g, '').trim();
   if (!address) return undefined;
-  if (process.env.MAIL_FROM_EMAIL && name) return `"${name}" <${address}>`;
+  if ((process.env.MAIL_FROM_EMAIL || process.env.EMAIL_FROM) && name) return `"${name}" <${address}>`;
   return address;
 }
 
@@ -138,12 +156,32 @@ async function email(to, subject, text, html) {
 
 async function verifyEmailConfig() {
   if (localMail()) return { configured: true, mode: 'local-outbox', verified: true };
-  if (!emailConfigured()) return { configured: false, mode: 'none', verified: false };
+  const settings = smtpReadiness();
+  if (settings.missing.length || settings.error) {
+    return {
+      configured: false,
+      mode: 'none',
+      verified: false,
+      missing: settings.missing,
+      ...(settings.error ? { error: settings.error } : {})
+    };
+  }
   try {
     await transport().verify();
     return { configured: true, mode: 'smtp', verified: true };
   } catch (err) {
-    return { configured: true, mode: 'smtp', verified: false, error: 'SMTP connection failed. Check server configuration.' };
+    const code = String(err?.code || '').toUpperCase();
+    const responseCode = Number(err?.responseCode || 0);
+    const error = code === 'EAUTH' || responseCode === 535
+      ? 'SMTP authentication failed. Check the sender address and Google App Password.'
+      : ['ETIMEDOUT', 'ESOCKET', 'ECONNECTION'].includes(code)
+        ? 'SMTP connection timed out or was refused. Check outbound access to the configured SMTP port.'
+        : ['ENOTFOUND', 'EHOSTUNREACH'].includes(code)
+          ? 'SMTP host could not be reached. Check the host name and network access.'
+          : ['CERT_HAS_EXPIRED', 'ERR_TLS_CERT_ALTNAME_INVALID', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE'].includes(code)
+            ? 'SMTP TLS certificate validation failed. Check the system clock and SMTP host.'
+            : 'SMTP verification failed. Check the host, port, TLS mode, and sender credentials.';
+    return { configured: true, mode: 'smtp', verified: false, error };
   }
 }
 
@@ -182,14 +220,14 @@ async function sendVerificationEmail(user, verifyUrl) {
 
 async function sendForgotPasswordEmail(user, resetUrl) {
   return sendTemplated(user?.email, 'Reset your NobiVilla password', {
-    heading: 'Password reset request',
+    heading: 'Reset Your Password',
     bodyLines: [
       `Hello ${nameOf(user)},`,
       'Use the single-use link below within 15 minutes to choose a new password.'
     ],
-    ctaLabel: 'Reset Password',
+    ctaLabel: 'Reset My Password',
     ctaUrl: resetUrl,
-    footerNote: 'If you did not request a password reset, ignore this message; your current password remains unchanged.'
+    footerNote: 'This link expires in 15 minutes. If you did not request a password reset, ignore this message; your current password remains unchanged.'
   });
 }
 

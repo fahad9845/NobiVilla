@@ -1,3 +1,72 @@
-<% layout('/layouts/boilerplate'); const mine = booking.user.equals(currUser._id); %><section class="page-heading"><p class="eyebrow">YOUR NOBIVILLA STAY</p><h1><%= booking.status === 'pending' ? 'Review your reservation.' : 'Your booking details.' %></h1><p>Reference <strong><%= booking.reference || booking.id %></strong> <button type="button" class="secondary" data-copy="<%= booking.reference || booking.id %>">Copy booking ID</button> · <span class="badge"><%= booking.status === 'submitted' ? 'Pending verification' : booking.status %></span></p></section><div class="detail-grid"><section class="panel"><% if(property?.image?.url){ %><img class="thumbnail" src="<%= property.image.url %>" alt="<%= booking.title %>"><% } %><p>Guest: <%= customer?.displayName || customer?.username %></p><p>Booking date: <%= date(booking.createdAt) %></p><h2><%= booking.title %></h2><p><%= booking.location %></p><p><strong><%= date(booking.checkIn) %> → <%= date(booking.checkOut) %></strong></p><p><%= booking.guests %> guests · <%= booking.pricing.nights %> nights</p><div class="notice">Demonstration checkout. No real payment is collected. This receipt is not proof of payment for accommodation.</div><p>Check-in and cancellation cutoff: 00:00 UTC on the check-in date.</p><a href="/cancellation">Cancellation policy (demonstration)</a><% if(payment) { %><p>Demo transaction: <%= payment.id %> · <%= payment.status %></p><% } %><div class="actions no-print"><a class="button secondary" href="/listings/<%= booking.listing %>">View property</a><a class="button secondary" href="/bookings/<%= booking.id %>/receipt">Download receipt</a><button class="secondary" id="print-receipt">Print / save receipt</button></div></section><aside class="panel"><h2>Price details</h2><dl class="price-details"><dt><%= money(booking.pricing.nightly) %> × <%= booking.pricing.nights %> nights</dt><dd><%= money(booking.pricing.subtotal) %></dd><dt>Stay discount</dt><dd>−<%= money(booking.pricing.discount) %></dd><dt>Cleaning fee</dt><dd><%= money(booking.pricing.cleaning) %></dd><dt>Service fee (<%= booking.pricing.serviceRate * 100 %>%)</dt><dd><%= money(booking.pricing.service) %></dd><dt>Demo tax (<%= booking.pricing.taxRate * 100 %>%)</dt><dd><%= money(booking.pricing.tax) %></dd><% if(booking.couponCode){ %><dt>Coupon <%= booking.couponCode %></dt><dd>−<%= money(booking.pricing.couponDiscount) %></dd><% } %><dt><strong>Total (INR)</strong></dt><dd><strong><%= money(booking.pricing.total) %></strong></dd></dl><p class="caption">Demo tax is configurable and is not a statement of applicable statutory tax.</p><% if(mine && booking.status === 'pending') { %><form method="post" action="/bookings/<%= booking.id %>/confirm"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><label class="check"><input type="checkbox" name="sendEmail" value="yes">Email confirmation if configured</label><button class="full">Submit for verification</button></form><form method="post" action="/bookings/<%= booking.id %>/fail"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="text-button">Simulate payment failure</button></form><p class="caption">Dates are reserved only when confirmation succeeds.</p><% } %><% if((mine || ['admin','superadmin'].includes(currUser.role)) && (['submitted','pending'].includes(booking.status) || (booking.status === 'confirmed' && booking.checkIn > new Date()))) { %><form class="no-print" method="post" action="/bookings/<%= booking.id %>/cancel" data-confirm="Cancel this booking?"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><label>Cancellation reason<input name="reason" required maxlength="500"></label><button class="danger full">Cancel booking</button></form><% } %></aside></div>
-<p><a href="/bookings">My bookings</a> · <a href="/manage-booking">Manage booking</a> · <a href="/listings">Continue exploring</a></p><% if(booking.reason){ %><p><%= booking.reason %></p><% } if(['admin','superadmin'].includes(currUser.role) && booking.status==='submitted'){ for(const action of ['approve','reject']){ %><form method="post" class="panel" data-confirm="Confirm this decision?" action="/admin/bookings/<%= booking.id %>/<%= action %>"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><% if(action==='reject'){ %><label>Reason<input name="reason" required></label><% } %><button><%= action %> request</button></form><% }} %>
-<% if(booking.history?.length){ %><section class="panel"><h2>Booking history</h2><% for(const event of booking.history){ %><p><%= date(event.at) %> · <strong><%= event.status %></strong> · <%= event.reason %></p><% } %></section><% } %>
+<% layout('/layouts/boilerplate'); const mine = booking.user.equals(currUser._id); const canReview = currUser.role === 'admin'; %>
+<section class="page-heading">
+  <p class="eyebrow">YOUR NOBIVILLA STAY</p>
+  <h1><%= booking.status === 'pending' && booking.autoConfirmEligible ? 'Review your reservation.' : 'Your booking details.' %></h1>
+  <p>Booking ID <strong><%= booking.reference || booking.id %></strong> <button type="button" class="secondary" data-copy="<%= booking.reference || booking.id %>">Copy Booking ID</button> · <span class="badge"><%= booking.status === 'submitted' ? 'Pending approval' : booking.status %></span></p>
+</section>
+<div class="detail-grid">
+  <section class="panel">
+    <% if (property?.image?.url) { %><img class="thumbnail" src="<%= property.image.url %>" alt="<%= booking.title %>"><% } %>
+    <p>Guest: <%= customer?.displayName || customer?.username %></p>
+    <p>Booking date: <%= date(booking.createdAt) %></p>
+    <h2><%= booking.title %></h2>
+    <p><%= booking.location %></p>
+    <p><strong><%= date(booking.checkIn) %> → <%= date(booking.checkOut) %></strong></p>
+    <p><%= booking.guests %> guests · <%= booking.pricing.nights %> nights</p>
+    <div class="notice">Demonstration checkout. No real payment has been processed. This receipt is not proof of payment for accommodation.</div>
+    <p>Check-in and cancellation cutoff: 00:00 UTC on the check-in date.</p>
+    <a href="/cancellation">Cancellation Policy</a>
+    <% if (payment) { %><p>Demo transaction: <%= payment.id %> · <%= payment.status %></p><% } %>
+    <div class="actions no-print">
+      <a class="button secondary" href="/listings/<%= booking.listing %>">View property</a>
+      <a class="button secondary" href="/bookings/<%= booking.id %>/receipt">Download receipt</a>
+      <button class="secondary" id="print-receipt">Print / save receipt</button>
+    </div>
+    <% if (['pending', 'submitted'].includes(booking.status) && !booking.autoConfirmEligible) { %>
+      <div class="notice">This older booking request is preserved in its original status and will not be automatically confirmed. You may cancel it if it is still eligible.</div>
+    <% } %>
+  </section>
+  <aside class="panel">
+    <h2>Price details</h2>
+    <dl class="price-details">
+      <dt><%= money(booking.pricing.nightly) %> × <%= booking.pricing.nights %> nights</dt><dd><%= money(booking.pricing.subtotal) %></dd>
+      <dt>Stay discount</dt><dd>−<%= money(booking.pricing.discount) %></dd>
+      <dt>Cleaning fee</dt><dd><%= money(booking.pricing.cleaning) %></dd>
+      <dt>Additional charges</dt><dd><%= money(booking.pricing.additionalCharges || 0) %></dd>
+      <dt>Service fee (<%= booking.pricing.serviceRate * 100 %>%)</dt><dd><%= money(booking.pricing.service) %></dd>
+      <dt>Demo tax (<%= booking.pricing.taxRate * 100 %>%)</dt><dd><%= money(booking.pricing.tax) %></dd>
+      <% if (booking.couponCode) { %><dt>Coupon <%= booking.couponCode %></dt><dd>−<%= money(booking.pricing.couponDiscount) %></dd><% } %>
+      <dt><strong>Total (INR)</strong></dt><dd><strong><%= money(booking.pricing.total) %></strong></dd>
+    </dl>
+    <p class="caption">Demo tax is configurable and is not a statement of applicable statutory tax.</p>
+    <% if (mine && booking.status === 'pending' && booking.autoConfirmEligible) { %>
+      <form method="post" action="/bookings/<%= booking.id %>/confirm">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <button class="full">Confirm demo booking</button>
+      </form>
+      <p class="caption">No real payment is processed. Dates are reserved only after availability is checked.</p>
+    <% } %>
+    <% if ((mine || canReview) && (['submitted', 'pending'].includes(booking.status) || (booking.status === 'confirmed' && booking.checkIn > new Date()))) { %>
+      <form class="no-print" method="post" action="/bookings/<%= booking.id %>/cancel" data-confirm="Cancel this booking?">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <label>Cancellation reason<input name="reason" required maxlength="500"></label>
+        <button class="danger full">Cancel booking</button>
+      </form>
+    <% } %>
+  </aside>
+</div>
+<p><a href="/bookings">My Bookings</a> · <a href="/manage-booking">Manage Booking</a> · <a href="/listings">Continue exploring</a></p>
+<% if (booking.reason) { %><p><%= booking.reason %></p><% } %>
+<% if (canReview && booking.status === 'submitted') { for (const action of ['approve', 'reject']) { %>
+  <form method="post" class="panel" data-confirm="Confirm this decision?" action="/admin/bookings/<%= booking.id %>/<%= action %>">
+    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+    <% if (action === 'reject') { %><label>Reason<input name="reason" required></label><% } %>
+    <button><%= action %> request</button>
+  </form>
+<% } } %>
+<% if (booking.history?.length) { %>
+  <section class="panel">
+    <h2>Booking history</h2>
+    <% for (const event of booking.history) { %><p><%= date(event.at) %> · <strong><%= event.status %></strong> · <%= event.reason %></p><% } %>
+  </section>
+<% } %>

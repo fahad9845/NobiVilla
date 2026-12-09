@@ -13,17 +13,38 @@
     if (button) {
       const action = String(form.getAttribute('action') || '');
       button.dataset.originalText = button.textContent;
-      button.textContent = action === '/signup'
+      button.textContent = form.dataset.loadingLabel || (action === '/signup'
         ? 'Creating account...'
         : action === '/login' || action.endsWith('/login')
           ? 'Signing in...'
-          : action.startsWith('/reset-password/')
+          : action === '/reset-password' || action.startsWith('/reset-password/')
             ? 'Resetting password...'
-            : 'Requesting reset link...';
+            : 'Requesting reset link...');
+      button.dataset.loading = 'true';
+      button.setAttribute('aria-busy', 'true');
       button.disabled = true;
     }
   });
-  function toast(message) { const el = document.getElementById('toast'); el.textContent = message; el.hidden = false; setTimeout(() => { el.hidden = true; }, 4500); }
+  function toast(message, type = 'info') {
+    const el = document.getElementById('toast');
+    el.replaceChildren();
+    const icon = document.createElement('span');
+    icon.textContent = type === 'error' ? '!' : type === 'success' ? '✓' : 'i';
+    icon.setAttribute('aria-hidden', 'true');
+    const text = document.createElement('span');
+    text.textContent = message;
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.className = 'dismiss';
+    dismiss.setAttribute('aria-label', 'Dismiss notification');
+    dismiss.textContent = '×';
+    dismiss.addEventListener('click', () => { el.hidden = true; });
+    el.className = `toast-${type}`;
+    el.append(icon, text, dismiss);
+    el.hidden = false;
+    clearTimeout(el.dismissTimer);
+    el.dismissTimer = setTimeout(() => { el.hidden = true; }, 4500);
+  }
   document.querySelector('.menu-toggle')?.addEventListener('click', event => { const open = document.getElementById('nav-links').classList.toggle('open'); event.currentTarget.setAttribute('aria-expanded', String(open)); });
   document.addEventListener('click', event => {
     if (event.target.closest('.dismiss')) event.target.closest('.notice').remove();
@@ -43,7 +64,33 @@
       form.elements.action.value = data.saved ? 'remove' : 'save'; button.setAttribute('aria-pressed', String(data.saved));
       button.textContent = form.classList.contains('inline') ? (data.saved ? '♥ Saved' : '♡ Save stay') : (data.saved ? '♥' : '♡');
       button.setAttribute('aria-label', data.saved ? 'Remove from wishlist' : 'Save to wishlist'); toast(data.saved ? 'Saved to your wishlist.' : 'Removed from your wishlist.');
-    } catch (err) { toast(err.message); } finally { button.disabled = false; }
+    } catch (err) { toast(err.message, 'error'); } finally { button.disabled = false; }
+  });
+  document.addEventListener('submit', async event => {
+    const form = event.target;
+    if (!form.matches('[data-booking-form]')) return;
+    event.preventDefault();
+    const button = form.querySelector('button');
+    const originalText = button.textContent;
+    button.disabled = true;
+    button.textContent = 'Processing booking...';
+    button.setAttribute('aria-busy', 'true');
+    try {
+      const response = await fetch(form.action, {
+        method: 'POST',
+        headers: { 'x-csrf-token': token, accept: 'application/json' },
+        body: new URLSearchParams(new FormData(form))
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Something went wrong. Please try again.');
+      toast(data.message, 'success');
+      window.location.assign(data.redirect);
+    } catch (error) {
+      toast(error.message, 'error');
+      button.disabled = false;
+      button.textContent = originalText;
+      button.removeAttribute('aria-busy');
+    }
   });
   function taxes() {
     const toggle = document.getElementById('tax-toggle'); if (!toggle) return;
@@ -56,6 +103,44 @@
     toggle.addEventListener('change', update); update();
   }
   taxes();
+  const imagePicker = document.querySelector('[data-image-picker]');
+  if (imagePicker) {
+    const preview = document.querySelector('[data-image-preview]');
+    const renderImages = () => {
+      preview.replaceChildren();
+      [...imagePicker.files].forEach((file, index) => {
+        const item = document.createElement('div');
+        item.className = 'image-preview-item';
+        const image = document.createElement('img');
+        image.src = URL.createObjectURL(file);
+        image.alt = file.name;
+        image.addEventListener('load', () => URL.revokeObjectURL(image.src), { once: true });
+        const label = document.createElement('label');
+        label.className = 'check';
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = 'coverImage';
+        radio.value = String(index);
+        radio.checked = index === 0;
+        label.append(radio, 'Cover');
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'secondary';
+        remove.textContent = 'Remove';
+        remove.addEventListener('click', () => {
+          const transfer = new DataTransfer();
+          [...imagePicker.files].forEach((candidate, candidateIndex) => {
+            if (candidateIndex !== index) transfer.items.add(candidate);
+          });
+          imagePicker.files = transfer.files;
+          renderImages();
+        });
+        item.append(image, label, remove);
+        preview.append(item);
+      });
+    };
+    imagePicker.addEventListener('change', renderImages);
+  }
   let activeSearch;
   async function search(url, push = true) {
     activeSearch?.abort(); activeSearch = new AbortController();

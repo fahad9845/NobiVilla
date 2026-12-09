@@ -1,10 +1,10 @@
 const router = require('express').Router();
 const controller = require('../controllers/listings');
-const { isloggedIn, isOwner } = require('../middleware');
+const { isloggedIn, isOwner, isAdministrator } = require('../middleware');
 const { upload } = require('../utils/uploads');
 router.get('/', controller.index);
-router.get('/new', isloggedIn, require("../middleware").hostOnly, controller.rendernewForm);
-router.post('/', isloggedIn, require("../middleware").hostOnly, upload, controller.createListing);
+router.get('/new', isloggedIn, isAdministrator, controller.rendernewForm);
+router.post('/', isloggedIn, isAdministrator, upload, controller.createListing);
 router.get('/suggestions',async(req,res)=>{
   const term=String(req.query.q||'').trim().toLowerCase().slice(0,80);
   const records=await require('../models/listing').find(controller.publicStatus).select('title location state country category amenities price image.url').lean();

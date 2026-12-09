@@ -1,7 +1,7 @@
-const crypto = require('node:crypto');
 require('dotenv').config();
+const crypto = require('node:crypto');
 const production = process.env.NODE_ENV === 'production';
-const baseUrl = process.env.APP_URL || 'http://localhost:8080';
+const baseUrl = process.env.FRONTEND_URL || process.env.APP_URL || 'http://localhost:8080';
 const parsedUrl = new URL(baseUrl);
 if (!['http:', 'https:'].includes(parsedUrl.protocol) || parsedUrl.username || parsedUrl.password || (production && parsedUrl.protocol !== 'https:')) throw new Error('APP_URL must be an HTTP(S) origin, using HTTPS in production.');
 const mongoUrl = process.env.MONGODB_URI || process.env.ATSLASDB_URL || 'mongodb://127.0.0.1:27017/NobiVilla';
@@ -24,11 +24,17 @@ function rate(name) {
   if (!Number.isFinite(value) || value < 0 || value > 1) throw new Error(`${name} must be between 0 and 1.`);
   return value;
 }
+const portals = {
+  owner: false,
+  admin: process.env.ENABLE_ADMIN_PORTAL !== 'false',
+  host: false
+};
 module.exports = {
   production, mongoUrl,
   secret: sessionSecret(),
+  portals,
   taxRate: rate('DEMO_TAX_RATE'), serviceRate: rate('SERVICE_FEE_RATE'), moderation: process.env.LISTING_MODERATION === 'true',
   baseUrl: parsedUrl.origin,
   categories: ['Trending', 'Rooms', 'Iconic Cities', 'Mountains', 'Castles', 'Amazing Pools', 'Camping', 'Farms', 'Arctic', 'Domes', 'Boats'],
-  amenities: ['Wi-Fi', 'Kitchen', 'Parking', 'Pool', 'Air conditioning', 'Pet friendly', 'Workspace', 'Breakfast']
+  amenities: ['Wi-Fi', 'Swimming pool', 'Pool', 'Air conditioning', 'Parking', 'Kitchen', 'Television', 'Garden', 'Balcony', 'Mountain view', 'Beach view', 'Pet-friendly facilities', 'Pet friendly', 'Workspace', 'Breakfast']
 };

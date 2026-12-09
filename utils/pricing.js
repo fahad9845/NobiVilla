@@ -17,8 +17,8 @@ function quote(listing, input) {
   if (!Number.isInteger(guests) || guests < 1 || guests > listing.guests) throw new ExpressError(400, 'Guest count exceeds this property’s capacity.');
   if ((listing.availableFrom && stay.checkIn < listing.availableFrom) || (listing.availableUntil && stay.checkOut > listing.availableUntil)) throw new ExpressError(409, 'This stay is outside the host’s availability dates.');
   const round = v => Math.round(v * 100) / 100;
-  const nightly = round(listing.price), subtotal = round(nightly * stay.nights), cleaning = round(listing.cleaningFee || 0), discount = round(subtotal * (listing.discountPercent || 0) / 100);
-  const service = round((subtotal - discount) * config.serviceRate), tax = round((subtotal - discount + cleaning + service) * config.taxRate);
-  return { ...stay, guests, pricing: { nights: stay.nights, nightly, subtotal, cleaning, discount, service, tax, total: round(subtotal - discount + cleaning + service + tax), taxRate: config.taxRate, serviceRate: config.serviceRate } };
+  const nightly = round(listing.price), subtotal = round(nightly * stay.nights), cleaning = round(listing.cleaningFee || 0), additionalCharges = round(listing.additionalCharges || 0), discount = round(subtotal * (listing.discountPercent || 0) / 100);
+  const service = round((subtotal - discount) * config.serviceRate), tax = round((subtotal - discount + cleaning + additionalCharges + service) * config.taxRate);
+  return { ...stay, guests, pricing: { nights: stay.nights, nightly, subtotal, cleaning, additionalCharges, discount, service, tax, total: round(subtotal - discount + cleaning + additionalCharges + service + tax), taxRate: config.taxRate, serviceRate: config.serviceRate } };
 }
 module.exports = { parseDate, dates, quote, today };

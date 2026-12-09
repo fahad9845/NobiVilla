@@ -42,7 +42,11 @@ exports.requestRecoveryEmailChange = async (req, address) => {
   req.flash('success','Verify the new address using its email link. Your existing recovery address remains active until then.');
 };
 
-exports.renderSignupForm = (req, res) => res.render('users/auth', { mode: 'signup', title: 'Join NobiVilla' });
+exports.renderSignupForm = (req, res) => {
+  const signupForm = req.session.signupForm;
+  delete req.session.signupForm;
+  res.render('users/auth', { mode: 'signup', signupForm, title: 'Join NobiVilla' });
+};
 exports.renderLoginForm = (req, res) => res.render('users/auth', { mode: 'login', title: 'Welcome back · NobiVilla' });
 
 exports.signUp = async (req, res, next) => {
@@ -72,28 +76,11 @@ exports.signUp = async (req, res, next) => {
     data.password
   );
 
-  if (emailConfigured()) {
-    const token = crypto.randomBytes(32).toString('hex');
-    user.verificationHash = crypto.createHash('sha256').update(token).digest('hex');
-    user.verificationExpires = new Date(Date.now() + 86400000);
-    await user.save();
-    try {
-      await sendVerificationEmail(user, `${config.baseUrl}/verify-email/${token}`);
-    } catch {
-      await User.updateOne({ _id: user._id, verificationHash: user.verificationHash }, { $unset: { verificationHash: 1, verificationExpires: 1 } });
-      console.error('Verification delivery failed.');
-    }
-    await notify(user._id, 'Welcome to NobiVilla. Verify your email address to book stays or apply to host.', '/dashboard');
-    req.flash(
-      'success',
-      localMail()
-        ? 'Account created! Local development email testing: open the verification link in private-mail, then log in.'
-        : 'Account created! Check your email for a verification link, then log in.'
-    );
-    return res.redirect('/login');
-  }
-
   await notify(user._id, 'Welcome to NobiVilla. Discover and save your next stay.', '/listings');
+  if (emailConfigured()) {
+    try { await sendWelcomeEmail(user); }
+    catch { console.error('Welcome email delivery failed.'); }
+  }
   req.login(user, err => {
     if (err) return next(err);
     req.flash('success', 'Welcome to NobiVilla!');
@@ -107,7 +94,6 @@ exports.login = async (req, res, next) => {
   }
   const destination = req.session.redirectUrl;
   const identity = req.body.username.trim();
-  const isHostPortal = req.path === '/host/login';
   const account = await findByIdentity(identity);
   req.body.username = account?.username || identity;
 
@@ -115,29 +101,22 @@ exports.login = async (req, res, next) => {
     if (err) return next(err);
     if (!user) {
       req.flash('error', 'Invalid username/email or password.');
-      return res.redirect(isHostPortal ? '/host/login' : '/login');
+      return res.redirect('/login');
     }
     if (user.suspended) {
       req.flash('error', 'This account has been suspended. Contact support for assistance.');
-      return res.redirect(isHostPortal ? '/host/login' : '/login');
+      return res.redirect('/login');
     }
-    let hostFallback = false;
-    if (isHostPortal && user.role !== 'host') {
-      if (user.role === 'user' && await Application.exists({ user: user._id })) {
-        hostFallback = true;
-      } else {
-        req.flash('error', 'Host approval required. Apply to become a host or sign in at the customer portal.');
-        return res.redirect('/host/login');
-      }
+    if (user.role !== 'user') {
+      req.flash('error', 'Administrators must sign in at the administrator portal.');
+      return res.redirect('/login');
     }
     req.login(user, error => {
       if (error) return next(error);
       req.session.cookie.maxAge = req.body.remember === 'yes' ? 7 * 86400000 : 8 * 3600000;
       req.session.loginAt = new Date().toISOString();
-      req.flash('success', hostFallback ? 'Signed in. Check your host application status below.' : 'Welcome back.');
-      if (hostFallback) return res.redirect('/become-host');
-      const dashboard = { superadmin: '/owner/dashboard', admin: '/admin/dashboard', host: '/host/dashboard' }[user.role] || '/dashboard';
-      res.redirect(user.role !== 'user' ? dashboard : typeof destination === 'string' && /^\/(?![\\/])/.test(destination) ? destination : dashboard);
+      req.flash('success', 'Welcome back.');
+      res.redirect(typeof destination === 'string' && /^\/(?![\\/])/.test(destination) ? destination : '/dashboard');
     });
   })(req, res, next);
 };
@@ -162,10 +141,6 @@ exports.profile = async (req, res) => {
     { displayName: req.body.displayName, phone: typeof req.body.phone === 'string' ? req.body.phone.trim() : '', bio: req.body.bio, email: req.body.email }
   );
   const changed = data.email !== req.user.email;
-  if (changed && req.user.role === 'superadmin') {
-    await exports.requestRecoveryEmailChange(req, data.email);
-    return res.redirect('/owner/profile');
-  }
   await User.updateOne(
     { _id: req.user._id },
     {
@@ -193,7 +168,7 @@ exports.changePassword = async (req, res, next) => {
   req.user.verificationExpires = undefined;
   req.user.authVersion = (req.user.authVersion || 0) + 1;
   await req.user.save();
-  if (['admin', 'superadmin'].includes(req.user.role)) {
+  if (req.user.role === 'admin') {
     await Audit.create({ actor: req.user._id, action: 'password changed', target: req.user.id });
   }
   try { await sendPasswordResetConfirmationEmail(req.user); } catch { /* Non-fatal notification */ }
@@ -201,48 +176,38 @@ exports.changePassword = async (req, res, next) => {
 };
 
 exports.forgot = async (req, res) => {
-  const destination = /^\/(owner|admin|host)\/forgot-password$/.test(req.path)
-    ? req.path
-    : req.portal === 'owner'
-      ? '/owner/dashboard?section=administrators'
-      : '/forgot-password';
+  const destination = req.path === '/admin/forgot-password' ? req.path : '/forgot-password';
   const address = validate(emailSchema, req.body.email);
+  const confirmation = 'If an eligible account exists, recovery instructions may be sent to its registered email address. Delivery is not confirmed here.';
   if (!emailConfigured()) {
-    req.flash('error', 'Password recovery email is not configured. Contact the site administrator.');
+    req.flash('success', confirmation);
+    req.flash('error', 'Email delivery is unavailable because SMTP is not configured. The recovery request was not delivered.');
     return res.redirect(destination);
   }
 
-  const roleFilter = req.path === '/owner/forgot-password'
-    ? { role: 'superadmin' }
-    : req.path === '/admin/forgot-password'
-      ? { role: 'admin' }
-      : req.path === '/host/forgot-password'
-        ? { role: 'host' }
-        : {};
+  const roleFilter = req.path === '/admin/forgot-password' ? { role: 'admin' } : { role: 'user' };
   const user = await User.findOne({ email: new RegExp(`^${escapeRegex(address)}$`, 'i'), suspended: false, ...roleFilter });
 
-  if (user && (user.role !== 'superadmin' || user.emailVerified)) {
+  if (user) {
     const token = crypto.randomBytes(32).toString('hex');
     user.resetHash = crypto.createHash('sha256').update(token).digest('hex');
     user.resetExpires = new Date(Date.now() + 15 * 60000);
     await user.save();
-    if (['admin', 'superadmin'].includes(user.role)) {
+    if (user.role === 'admin') {
       await Audit.create({ actor: req.user?._id || user._id, action: 'privileged password reset requested', target: user.id });
     }
     try {
-      await sendForgotPasswordEmail(user, ['admin','superadmin'].includes(user.role) ? `${config.baseUrl}/${user.role === 'admin' ? 'admin' : 'owner'}/reset-password?token=${token}` : `${config.baseUrl}/reset-password/${token}`);
+      const resetUrl = user.role === 'admin'
+        ? `${config.baseUrl}/admin/reset-password?token=${token}`
+        : `${config.baseUrl}/reset-password?token=${token}`;
+      await sendForgotPasswordEmail(user, resetUrl);
     } catch {
       await User.updateOne({ _id: user._id, resetHash: user.resetHash }, { $unset: { resetHash: 1, resetExpires: 1 } });
       console.error('Password recovery email delivery failed.');
     }
   }
 
-  req.flash(
-    'success',
-    req.path === '/owner/forgot-password'
-      ? 'If an eligible account exists, a password reset link will be sent to the registered email address.'
-      : 'Recovery request received. If eligible, check your inbox. Delivery is not confirmed; contact support if no message arrives.'
-  );
+  req.flash('success', confirmation);
   if (localMail()) req.flash('success', 'Local development email testing: no external email is sent. Check the private-mail folder on the server.');
   res.redirect(destination);
 };
@@ -250,13 +215,14 @@ exports.forgot = async (req, res) => {
 exports.reset = async (req, res) => {
   require('../utils/password-policy').confirm(req.body);
   const password = validate(passwordSchema, req.body.password);
-  if (!/^[a-f0-9]{64}$/.test(req.params.token)) throw new ErrorResponse(400, 'Invalid reset link.');
-  const hash = crypto.createHash('sha256').update(req.params.token).digest('hex');
+  const token = req.params.token || req.body.token;
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) throw new ErrorResponse(400, 'Invalid reset link.');
+  const hash = crypto.createHash('sha256').update(token).digest('hex');
   // Derive the hash first, then replace credentials and consume the token in one write.
   const credentials = new User();
   await credentials.setPassword(password);
   const user = await User.findOneAndUpdate(
-    { resetHash: hash, resetExpires: { $gt: new Date() }, suspended: false, $or:[{role:{$ne:'superadmin'}},{emailVerified:true}], ...(req.path.startsWith('/owner/') ? { role: 'superadmin', emailVerified: true } : req.path.startsWith('/admin/') ? {role:'admin'} : {}) },
+    { resetHash: hash, resetExpires: { $gt: new Date() }, suspended: false, ...(req.path.startsWith('/admin/') ? { role: 'admin' } : { role: 'user' }) },
     {
       $set: {
         hash: credentials.hash,
@@ -270,7 +236,7 @@ exports.reset = async (req, res) => {
     { new: true }
   );
   if (!user) throw new ErrorResponse(400, 'Reset link has expired or was already used.');
-  if (['admin', 'superadmin'].includes(user.role)) {
+  if (user.role === 'admin') {
     await Audit.create({ actor: user._id, action: 'privileged password reset completed', target: user.id });
   }
   try { await sendPasswordResetConfirmationEmail(user); } catch { /* Non-fatal notification */ }
@@ -302,6 +268,7 @@ exports.resendVerification = async (req, res) => {
   }
   const address = req.user ? req.user.email : validate(emailSchema, req.body.email);
   const user = await User.findOne({ email: new RegExp(`^${escapeRegex(address)}$`, 'i'), suspended: false, emailVerified: false });
+  let deliveryFailed = false;
   if (user) {
     user.pendingEmail = undefined;
     const token = crypto.randomBytes(32).toString('hex');
@@ -309,17 +276,18 @@ exports.resendVerification = async (req, res) => {
     user.verificationExpires = new Date(Date.now() + 86400000);
     await user.save();
     try {
-      await sendVerificationEmail(user, `${config.baseUrl}/verify-email/${token}`);
+      const sent = await sendVerificationEmail(user, `${config.baseUrl}/verify-email/${token}`);
+      if (!sent) throw new Error('Verification email was not accepted.');
     } catch {
       await User.updateOne({ _id: user._id, verificationHash: user.verificationHash }, { $unset: { verificationHash: 1, verificationExpires: 1 } });
       console.error('Verification resend delivery failed.');
+      deliveryFailed = true;
     }
   }
-  req.flash(
-    'success',
-    localMail()
+  req.flash(deliveryFailed ? 'error' : 'success', deliveryFailed
+    ? 'Verification request received, but email delivery failed. Please try again later.'
+    : localMail()
       ? 'Local development email testing: if an unverified account matches, check the private-mail folder.'
-      : 'If an unverified account matches, a new verification link has been sent.'
-  );
+      : 'If an unverified account matches, a verification message will be sent if email delivery is available.');
   res.redirect(destination);
 };

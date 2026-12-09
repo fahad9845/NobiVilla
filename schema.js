@@ -3,11 +3,14 @@ const config = require('./config');
 const ExpressError = require('./utils/ExpressError');
 const text = max => Joi.string().trim().max(max);
 exports.listingSchema = Joi.object({
-  title: text(120).min(3).required(), description: text(6000).min(10).required(), location: text(120).required(), state: text(120).allow(''), country: text(120).required(),
+  title: text(120).min(3).required(), description: text(6000).min(10).required(), location: text(120).required(), address: text(300).allow(''), state: text(120).allow(''), country: text(120).required(),
   price: Joi.number().min(1).max(1000000).precision(2).required(), cleaningFee: Joi.number().min(0).max(100000).default(0), discountPercent: Joi.number().min(0).max(90).default(0),
+  additionalCharges: Joi.number().min(0).max(100000).default(0),
   category: Joi.string().valid(...config.categories).required(), guests: Joi.number().integer().min(1).max(50).default(2),
   bedrooms: Joi.number().integer().min(0).max(50).default(1), bathrooms: Joi.number().integer().min(0).max(50).default(1), beds: Joi.number().integer().min(1).max(100).default(1),
   amenities: Joi.array().items(Joi.string().valid(...config.amenities)).single().default([]), houseRules: text(3000).allow(''),
+  checkInTime: Joi.string().pattern(/^([01]\d|2[0-3]):[0-5]\d$/).allow('').default(''), checkOutTime: Joi.string().pattern(/^([01]\d|2[0-3]):[0-5]\d$/).allow('').default(''),
+  cancellationPolicy: text(3000).allow(''),
   availableFrom: Joi.date().iso().allow('').empty(''), availableUntil: Joi.date().iso().greater(Joi.ref('availableFrom')).allow('').empty(''),
   latitude: Joi.number().min(-90).max(90).allow('').empty(''), longitude: Joi.number().min(-180).max(180).allow('').empty('')
 }).and('availableFrom', 'availableUntil').and('latitude', 'longitude');

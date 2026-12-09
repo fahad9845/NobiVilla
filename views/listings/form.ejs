@@ -1,2 +1,36 @@
 <% layout('/layouts/boilerplate'); const v = key => listing?.[key] ?? ''; %>
-<section class="page-heading"><p class="eyebrow">HOST WITH NOBIVILLA</p><h1><%= listing ? 'Make your stay shine.' : 'A great stay starts with you.' %></h1><p>Give guests the details they need to feel at home.</p></section><form class="panel wide-form" method="post" action="/listings<%= listing ? '/' + listing._id + '?_method=PUT&' : '?' %>_csrf=<%= csrfToken %>" enctype="multipart/form-data"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><div class="form-grid"><label class="span-2">Property title<input name="listing[title]" required minlength="3" maxlength="120" value="<%= v('title') %>"></label><label class="span-2">Description<textarea name="listing[description]" required minlength="10" maxlength="6000" rows="5"><%= v('description') %></textarea></label><label>Category<select name="listing[category]"><% config.categories.forEach(c => { %><option <%= v('category') === c ? 'selected' : '' %>><%= c %></option><% }) %></select></label><label>Nightly price (₹)<input name="listing[price]" type="number" min="1" max="1000000" step="0.01" required value="<%= v('price') %>"></label><label>City / location<input name="listing[location]" required maxlength="120" value="<%= v('location') %>"></label><label>State<input name="listing[state]" maxlength="120" value="<%= v('state') %>"></label><label>Country<input name="listing[country]" required maxlength="120" value="<%= v('country') %>"></label><% for(const [key,label,min,max] of [['guests','Guest capacity',1,50],['bedrooms','Bedrooms',0,50],['bathrooms','Bathrooms',0,50],['beds','Beds',1,100],['cleaningFee','Cleaning fee (₹)',0,100000],['discountPercent','Stay discount (%)',0,90]]) { %><label><%= label %><input name="listing[<%= key %>]" type="number" min="<%= min %>" max="<%= max %>" required value="<%= listing ? v(key) : (min || 0) %>"></label><% } %><label>Available from (optional)<input name="listing[availableFrom]" type="date" value="<%= date(v('availableFrom')) %>"></label><label>Available until (optional)<input name="listing[availableUntil]" type="date" value="<%= date(v('availableUntil')) %>"></label><label>Latitude (optional)<input name="listing[latitude]" type="number" min="-90" max="90" step="any" value="<%= v('latitude') %>"></label><label>Longitude (optional)<input name="listing[longitude]" type="number" min="-180" max="180" step="any" value="<%= v('longitude') %>"></label><fieldset class="span-2"><legend>Amenities</legend><div class="checkbox-grid"><% config.amenities.forEach(a => { %><label><input type="checkbox" name="listing[amenities]" value="<%= a %>" <%= listing?.amenities.includes(a) ? 'checked' : '' %>><%= a %></label><% }) %></div></fieldset><label class="span-2">House rules<textarea name="listing[houseRules]" maxlength="3000" rows="3"><%= v('houseRules') %></textarea></label><label class="span-2">Property images<input name="image" type="file" accept="image/jpeg,image/png,image/webp" multiple><small>Up to 6 JPEG, PNG or WebP files, 5 MB each. New uploads replace the gallery. Without images, a clearly illustrated placeholder is used.</small></label><% if(listing) { %><div class="span-2"><img class="thumbnail" src="<%= listing.image.url %>" alt="Current property image"></div><% } %></div><% if(!listing){ %><button name="intent" value="draft" class="secondary">Save draft</button><% } %><button><%= listing ? 'Save changes' : 'Create property' %></button></form>
+<section class="page-heading">
+  <p class="eyebrow">ADMINISTRATOR · VILLA MANAGEMENT</p>
+  <h1><%= listing ? 'Update this villa.' : 'Add a villa.' %></h1>
+  <p>Give guests the details they need to feel at home.</p>
+</section>
+<form class="panel wide-form" method="post" action="<%= formAction %>" enctype="multipart/form-data">
+  <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+  <div class="form-grid">
+    <label class="span-2">Villa name<input name="listing[title]" required minlength="3" maxlength="120" value="<%= v('title') %>"></label>
+    <label class="span-2">Property description<textarea name="listing[description]" required minlength="10" maxlength="6000" rows="5"><%= v('description') %></textarea></label>
+    <label>Category<select name="listing[category]"><% config.categories.forEach(c => { %><option <%= v('category') === c ? 'selected' : '' %>><%= c %></option><% }) %></select></label>
+    <label>Nightly price (₹)<input name="listing[price]" type="number" min="1" max="1000000" step="0.01" required value="<%= v('price') %>"></label>
+    <label>City / location<input name="listing[location]" required maxlength="120" value="<%= v('location') %>"></label>
+    <label>Complete address<input name="listing[address]" maxlength="300" value="<%= v('address') %>"></label>
+    <label>State<input name="listing[state]" maxlength="120" value="<%= v('state') %>"></label>
+    <label>Country<input name="listing[country]" required maxlength="120" value="<%= v('country') %>"></label>
+    <% for(const [key,label,min,max] of [['guests','Maximum guests',1,50],['bedrooms','Bedrooms',0,50],['bathrooms','Bathrooms',0,50],['beds','Beds',1,100],['cleaningFee','Cleaning fee (₹)',0,100000],['additionalCharges','Additional charges (₹)',0,100000],['discountPercent','Discount (%)',0,90]]) { %>
+      <label><%= label %><input name="listing[<%= key %>]" type="number" min="<%= min %>" max="<%= max %>" required value="<%= listing ? v(key) : (min || 0) %>"></label>
+    <% } %>
+    <label>Check-in time<input name="listing[checkInTime]" type="time" value="<%= v('checkInTime') %>"></label>
+    <label>Check-out time<input name="listing[checkOutTime]" type="time" value="<%= v('checkOutTime') %>"></label>
+    <label>Available from (optional)<input name="listing[availableFrom]" type="date" value="<%= date(v('availableFrom')) %>"></label>
+    <label>Available until (optional)<input name="listing[availableUntil]" type="date" value="<%= date(v('availableUntil')) %>"></label>
+    <label>Latitude (optional)<input name="listing[latitude]" type="number" min="-90" max="90" step="any" value="<%= v('latitude') %>"></label>
+    <label>Longitude (optional)<input name="listing[longitude]" type="number" min="-180" max="180" step="any" value="<%= v('longitude') %>"></label>
+    <fieldset class="span-2"><legend>Amenities</legend><div class="checkbox-grid"><% config.amenities.forEach(a => { %><label><input type="checkbox" name="listing[amenities]" value="<%= a %>" <%= listing?.amenities.includes(a) ? 'checked' : '' %>><%= a %></label><% }) %></div></fieldset>
+    <label class="span-2">House rules<textarea name="listing[houseRules]" maxlength="3000" rows="3"><%= v('houseRules') %></textarea></label>
+    <label class="span-2">Cancellation policy<textarea name="listing[cancellationPolicy]" maxlength="3000" rows="3"><%= v('cancellationPolicy') %></textarea></label>
+    <label class="span-2">Villa images<input data-image-picker name="image" type="file" accept="image/jpeg,image/png,image/webp" multiple><small>Up to 6 JPEG, PNG or WebP files, 5 MB each. Select the cover image before publishing.</small></label>
+    <div class="span-2 image-preview" data-image-preview></div>
+    <% if(listing) { %><div class="span-2"><img class="thumbnail" src="<%= listing.image.url %>" alt="Current property image"></div><% } %>
+  </div>
+  <% if(!listing){ %><button name="intent" value="draft" class="secondary">Save as draft</button><% } %>
+  <button><%= listing ? 'Save changes' : 'Publish villa' %></button>
+</form>

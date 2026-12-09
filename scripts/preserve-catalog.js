@@ -7,7 +7,7 @@ module.exports=async function preserveCatalog(connection){
   try {
     await session.withTransaction(async()=>{
       counts={examined:0,approved:0,review:0,preserved:0};
-      const ownerIds=new Set((await db.collection('users').find({role:{$in:['owner','superadmin']}},{session,projection:{_id:1}}).toArray()).map(u=>String(u._id)));
+      const ownerIds=new Set((await db.collection('users').find({role:{$in:['owner','superadmin','admin']}},{session,projection:{_id:1}}).toArray()).map(u=>String(u._id)));
       for await(const record of listings.find({}, {session})){
         counts.examined++;
         if(record.catalogVersion===2){counts.preserved++;continue;}

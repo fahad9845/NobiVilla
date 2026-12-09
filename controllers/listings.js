@@ -54,11 +54,19 @@ exports.index = async (req, res) => {
   const url = changes => '/listings?' + new URLSearchParams({ ...q, ...changes }).toString();
   res.render('listings/index', { allListings: result.items, total, page, pages: Math.ceil(total / 12), url });
 };
-exports.rendernewForm = (req, res) => res.render('listings/form', { listing: null, title: 'Become a Host · NobiVilla' });
-exports.renderEditForm = (req, res) => res.render('listings/form', { listing: req.listing, title: 'Edit property · NobiVilla' });
+exports.rendernewForm = (req, res) => res.render('listings/form', {
+  listing: null,
+  formAction: req.path.startsWith('/admin/') ? '/admin/villas/new' : '/listings',
+  title: 'Add villa · NobiVilla'
+});
+exports.renderEditForm = (req, res) => res.render('listings/form', {
+  listing: req.listing,
+  formAction: req.path.startsWith('/admin/') ? `/admin/villas/${req.listing.id}` : `/listings/${req.listing.id}`,
+  title: 'Edit villa · NobiVilla'
+});
 exports.showListing = async (req, res) => {
   const listing = await Listing.findById(req.params.id).populate('owner').populate({ path: 'reviews', populate: { path: 'author' } });
-  if (!listing || (listing.status !== 'approved' && !['admin','superadmin'].includes(req.user?.role) && !listing.owner?._id.equals(req.user?._id))) throw new ErrorResponse(404, 'Property not available.');
+  if (!listing || (listing.status !== 'approved' && req.user?.role !== 'admin' && !listing.owner?._id.equals(req.user?._id))) throw new ErrorResponse(404, 'Property not available.');
   if(req.user && listing.status==='approved'){
     await User.updateOne({_id:req.user._id},[{$set:{recentlyViewed:{$slice:[{$concatArrays:[[listing._id],{$filter:{input:{$ifNull:['$recentlyViewed',[]]},as:'id',cond:{$ne:['$$id',listing._id]}}}]},20]}}}]);
   } else if(!req.user && listing.status==='approved'){
@@ -67,21 +75,30 @@ exports.showListing = async (req, res) => {
   const eligible = req.user ? await Booking.find({ user: req.user._id, listing: listing._id, status: { $in: ['confirmed', 'completed'] }, checkOut: { $lte: new Date() } }) : [];
   const reviewed = await Review.find({ booking: { $in: eligible.map(b => b._id) } }).distinct('booking');
   const unavailable = await Booking.find({listing:listing._id,status:{$in:['confirmed','Confirmed']},checkOut:{$gt:new Date()}}).select('checkIn checkOut -_id').sort({checkIn:1}).lean();
-  res.render('listings/show', { listing, unavailable, eligible: eligible.filter(b => !reviewed.some(id => id.equals(b._id))), title: `${listing.title} · NobiVilla` });
+  const bookingForm = req.session.bookingForm;
+  const reviewForm = req.session.reviewForm;
+  delete req.session.bookingForm;
+  delete req.session.reviewForm;
+  res.render('listings/show', { listing, unavailable, eligible: eligible.filter(b => !reviewed.some(id => id.equals(b._id))), bookingForm, reviewForm, title: `${listing.title} · NobiVilla` });
 };
 exports.createListing = async (req, res) => {
   const data = validate(listingSchema, req.body.listing);
   const images = await saveImages(req.files);
-  const listing = await Listing.create({ ...data, images, ...(images.length ? { image: images[0] } : {}), owner: req.user._id, catalogVersion:2, approvedBy:req.user.role==='superadmin' && req.body.intent!=='draft'?req.user._id:undefined, status: req.body.intent === 'draft' ? 'draft' : req.user.role==='superadmin'?'approved':'pending' });
-  if(listing.status==='pending'){
-    const reviewers=await User.find({suspended:false,$or:[{role:'superadmin'},{role:'admin',permissions:'properties'}]}).select('_id');
-    await Promise.all(reviewers.map(user=>notify(user._id,'Property awaiting approval: '+listing.title,'/admin')));
+  const coverIndex = Number(req.body.coverImage);
+  if (Number.isInteger(coverIndex) && coverIndex >= 0 && coverIndex < images.length) {
+    images.unshift(...images.splice(coverIndex, 1));
   }
-  await notify(req.user._id, 'Your property has been created.', `/listings/${listing.id}`);
-  req.flash('success', listing.status==='approved'?'Property published.':listing.status==='draft'?'Draft saved.':'Property saved for review.'); res.redirect(`/listings/${listing.id}`);
+  const listing = await Listing.create({ ...data, images, ...(images.length ? { image: images[0] } : {}), owner: req.user._id, catalogVersion:2, approvedBy:req.user._id, status: req.body.intent === 'draft' ? 'draft' : 'approved' });
+  await notify(req.user._id, 'Villa created.', `/listings/${listing.id}`);
+  req.flash('success', listing.status==='approved'?'Villa published.':'Draft saved.');
+  res.redirect(req.path.startsWith('/admin/') ? '/admin/dashboard?section=properties' : `/listings/${listing.id}`);
 };
 exports.updateListing = async (req, res) => {
   const data = validate(listingSchema, req.body.listing), images = await saveImages(req.files);
+  const coverIndex = Number(req.body.coverImage);
+  if (Number.isInteger(coverIndex) && coverIndex >= 0 && coverIndex < images.length) {
+    images.unshift(...images.splice(coverIndex, 1));
+  }
   // The listing write serializes with reservation writes in checkout transactions.
   await mongoose.connection.transaction(async session => {
     const listing = await Listing.findById(req.params.id).session(session);
@@ -91,14 +108,16 @@ exports.updateListing = async (req, res) => {
     if (!data.availableFrom) { listing.availableFrom = undefined; listing.availableUntil = undefined; }
     if (data.latitude === undefined) { listing.latitude = undefined; listing.longitude = undefined; }
     if (images.length) { listing.images = images; listing.image = images[0]; }
-    if(req.user.role!=='superadmin'){ listing.status='pending'; listing.approvedBy=undefined; }
+    listing.status='approved';
+    listing.approvedBy=req.user._id;
     await listing.save({ session });
   });
-  req.flash('success', 'Property updated.'); res.redirect(`/listings/${req.params.id}`);
+  req.flash('success', 'Villa updated.');
+  res.redirect(req.path.startsWith('/admin/') ? '/admin/dashboard?section=properties' : `/listings/${req.params.id}`);
 };
 exports.destroyListing = async (req, res) => {
   await Listing.updateOne({ _id: req.params.id }, { $set: { status: 'archived' } });
-  req.flash('success', 'Property archived. Existing reservations and receipts are preserved.'); res.redirect('/host');
+  req.flash('success', 'Villa archived. Existing reservations and receipts are preserved.'); res.redirect('/admin/dashboard?section=properties');
 };
 exports.wishlist = async (req, res) => {
   const listing = await Listing.findOne({ _id: req.params.id, ...publicStatus });

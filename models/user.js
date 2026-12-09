@@ -3,7 +3,7 @@ const schema = new mongoose.Schema({
   email: { type: String, required: true, lowercase: true, trim: true, unique: true }, displayName: { type: String, maxlength: 100 }, bio: { type: String, maxlength: 1000 },
   phone: { type: String, trim: true, maxlength: 22 },
   avatarUrl: {type:String,maxlength:1000},
-  role: { type: String, enum: ['user', 'host', 'admin', 'superadmin', 'owner'], default: 'user' }, suspended: { type: Boolean, default: false },
+  role: { type: String, enum: ['user', 'admin'], default: 'user' }, suspended: { type: Boolean, default: false },
   developmentCredential: {type:Boolean,default:false},
   mustChangePassword: {type:Boolean,default:false},
   emailVerified: {type:Boolean,default:false},
@@ -23,5 +23,4 @@ schema.methods.setPassword=function(password,callback){
   this.developmentCredential=development;
   return setPassword.call(this,password,callback);
 };
-schema.index({role:1},{unique:true,partialFilterExpression:{role:'superadmin'},name:'single_platform_owner'});
 module.exports = mongoose.model('User', schema);

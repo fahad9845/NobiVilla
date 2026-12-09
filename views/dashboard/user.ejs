@@ -2,34 +2,20 @@
 <section class="page-heading">
   <p class="eyebrow">YOUR LITTLE CORNER OF NOBIVILLA</p>
   <h1>Hello, <%= currUser.displayName || currUser.username %>.</h1>
-  <p class="muted">@<%= currUser.username %> · <%= currUser.email %><%= currUser.phone ? ' · ' + currUser.phone : '' %><% if (emailConfigured) { %> · <span class="badge"><%= currUser.emailVerified ? 'Verified email' : 'Email unverified' %></span><% } %></p>
+  <p class="muted">@<%= currUser.username %> · <%= currUser.email %><%= currUser.phone ? ' · ' + currUser.phone : '' %></p>
   <div class="actions">
-    <a class="button secondary" href="/profile">Edit profile</a>
+    <a class="button secondary" href="/profile">My Profile</a>
     <a class="button secondary" href="/profile#password">Change password</a>
-    <a class="button secondary" href="/wishlist">Saved stays (<%= currUser.wishlist.length %>)</a>
+    <a class="button secondary" href="/wishlist">Wishlist (<%= currUser.wishlist.length %>)</a>
     <a class="button secondary" href="/recent">Recently viewed</a>
+    <a class="button secondary" href="/planner">Trip planner</a>
     <a class="button secondary" href="/manage-booking">Manage booking</a>
-    <% if (currUser.role === 'host' || currUser.role === 'superadmin') { %>
-      <a class="button secondary" href="/host/dashboard">Host dashboard</a>
-    <% } else { %>
-      <a class="button secondary" href="/become-host"><%= typeof application !== 'undefined' && application ? `Host application (${application.status})` : 'Apply to become a host' %></a>
-    <% } %>
     <form method="post" action="/logout" class="inline-form">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>">
       <button type="submit" class="secondary">Logout</button>
     </form>
   </div>
 </section>
-
-<% if (emailConfigured && !currUser.emailVerified) { %>
-  <div class="notice">
-    <strong>Verify your email address</strong> to unlock booking submissions and host applications.
-    <form method="post" action="/resend-verification" class="inline-form">
-      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-      <button type="submit" class="secondary">Resend verification email</button>
-    </form>
-  </div>
-<% } %>
 
 <section class="panel">
   <div class="row-between">
