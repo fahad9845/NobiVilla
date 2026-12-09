@@ -1,0 +1,229 @@
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const mongoose = require('mongoose');
+const request = require('supertest');
+const { MongoMemoryReplSet } = require('mongodb-memory-server');
+const sharp = require('sharp');
+process.env.NODE_ENV = 'test';
+process.env.MONGOMS_DOWNLOAD_DIR = path.join(__dirname, '../.cache/mongodb');
+process.env.SESSION_SECRET = 'test-only-secret-at-least-32-characters-long';
+process.env.DEMO_TAX_RATE = '0.1'; process.env.SERVICE_FEE_RATE = '0.05';
+for (const key of ['CLOUDINARY_CLOUD_NAME','COLOUD_NAME','SMTP_HOST','SMTP_USER','SMTP_PASS']) process.env[key] = '';
+let mongo, app, server, host, guest, other, admin, listing, tokenGuest, tokenHost, tokenOther, tokenAdmin;
+let User, Listing, Booking, Review, Payment;
+const password = 'Testing-stays-2026!';
+const token = response => { const match = response.text.match(/name="csrf-token" content="([^"]+)"/); assert.ok(match, response.text.slice(0,300)); return match[1]; };
+const date = n => new Date(Date.now() + n * 86400000).toISOString().slice(0,10);
+const fields = { title: 'Coorg garden retreat', description: 'A peaceful garden retreat among coffee plantations.', location: 'Coorg', state: 'Karnataka', country: 'India', category: 'Farms', price: 2000, cleaningFee: 200, guests: 4, bedrooms: 2, bathrooms: 2, beds: 2, amenities: ['Wi-Fi','Kitchen'] };
+async function signIn(username) {
+  const agent = request.agent(app); const csrf = token(await agent.get('/login').expect(200));
+  await agent.post('/login').type('form').send({ _csrf: csrf, username, password }).expect(302);
+  return [agent, token(await agent.get('/dashboard').expect(200))];
+}
+async function pending(agent, csrf, start=5, end=7) {
+  const response = await agent.post(`/listings/${listing.id}/book`).type('form').send({ _csrf: csrf, checkIn: date(start), checkOut: date(end), guests: 2, total: 1 }).expect(302);
+  return response.headers.location.split('/').pop();
+}
+before(async () => {
+  mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 }, binary: { version: '7.0.14' } });
+  process.env.MONGODB_URI = mongo.getUri('nobivilla_tests');
+  await mongoose.connect(process.env.MONGODB_URI);
+  app = require('../app').createApp({ test: true });
+  User = require('../models/user'); Listing = require('../models/listing'); Booking = require('../models/booking'); Review = require('../models/review'); Payment = require('../models/payment');
+  await Promise.all(Object.values(mongoose.models).map(model => model.init()));
+  for(const username of ['host','guest','other','admin']) await User.register(new User({ username, email: `${username}@example.test`, role: ['admin','host'].includes(username) ? username : 'user' }), password);
+  listing = await Listing.create({ ...fields, status:'approved', owner: (await User.findOne({username:'host'}))._id });
+  [host,tokenHost] = await signIn('host'); [guest,tokenGuest] = await signIn('guest'); [other,tokenOther] = await signIn('other'); [admin,tokenAdmin] = await signIn('admin');
+  server = app.listen(0, '127.0.0.1');
+}, { timeout: 600000 });
+after(async () => { if(server) await new Promise(resolve => server.close(resolve)); if(app) await app.locals.sessionStore.close(); await mongoose.disconnect(); if(mongo) await mongo.stop(); });
+
+test('registration, hashed password, duplicate email and session persistence', async () => {
+  const agent = request.agent(app), csrf = token(await agent.get('/signup').expect(200));
+  await agent.post('/signup').type('form').send({_csrf:csrf,username:'new_guest',email:'NEW@example.test',password,confirmPassword:password,displayName:'New Guest',terms:'yes'}).expect(302);
+  const user = await User.findOne({username:'new_guest'}).select('+hash +salt'); assert.equal(user.email,'new@example.test'); assert.ok(user.hash); assert.notEqual(user.hash,password);
+  await agent.get('/profile').expect(200); await agent.get('/profile').expect(200);
+  const second = request.agent(app), t = token(await second.get('/signup'));
+  await second.post('/signup').type('form').send({_csrf:t,username:'duplicate',email:'new@example.test',password,confirmPassword:password,displayName:'Other Guest',terms:'yes'}).expect(409);
+  const t2 = token(await agent.get('/profile')); await agent.post('/logout').type('form').send({_csrf:t2}).expect(302); await agent.get('/profile').expect(302);
+});
+test('CSRF and anonymous / non-admin route protection', async () => {
+  await guest.post('/profile').type('form').send({email:'bad@example.test'}).expect(403);
+  await request(app).get('/host').expect(302); await guest.get('/admin').expect(403); await guest.get('/listings/new').expect(302);
+  await guest.post(`/admin/listings/${listing.id}`).type('form').send({_csrf:tokenGuest,status:'archived'}).expect(403);
+});
+test('combined destination, category, capacity, amenity and price filters', async () => {
+  const response = await request(app).get('/listings').query({q:'Karnataka',category:'Farms',guests:3,minPrice:1500,maxPrice:2500,amenity:'Wi-Fi',sort:'low'}).expect(200);
+  assert.match(response.text,/Coorg garden retreat/);
+  const empty = await request(app).get('/listings').query({category:'Boats'}).expect(200); assert.match(empty.text,/No stays match/);
+  await request(app).get('/listings?q[$ne]=x').expect(200); // Express simple query parser treats this as an unused literal key.
+  await request(app).get('/listings').query({minPrice:'invalid'}).expect(400);
+  await request(app).get('/listings').query({q:'[.*'}).expect(200);
+});
+test('property details, footer and account pages render without runtime errors', async () => {
+  for(const url of ['/listings',`/listings/${listing.id}`,'/about','/help','/faq','/privacy','/terms','/cancellation','/contact','/forgot-password','/signup','/login','/health']) await request(app).get(url).expect(200);
+  for(const url of ['/profile','/become-host','/wishlist','/dashboard','/bookings']) await guest.get(url).expect(200);
+  await admin.get('/admin').expect(200); await request(app).get('/missing').expect(404); await request(app).get('/listings/not-an-id').expect(400);
+});
+test('property create, validated image upload, edit without new image and ownership protection', async () => {
+  const png = await sharp({create:{width:20,height:20,channels:3,background:'#faf0dd'}}).png().toBuffer();
+  let upload = host.post(`/listings?_csrf=${tokenHost}`);
+  for(const [key,value] of Object.entries(fields)) if(key !== 'amenities') upload = upload.field(`listing[${key}]`,String(value));
+  const response = await upload.attach('image',png,{filename:'stay.png',contentType:'image/png'}).expect(302);
+  const id = response.headers.location.split('/').pop(), created = await Listing.findById(id); assert.match(created.image.url,/\.webp$/); assert.equal(created.images.length,1);
+  await guest.post(`/listings/${id}?_method=PUT&_csrf=${tokenGuest}`).field('listing[title]','Intruder').expect(403);
+  let edit = host.post(`/listings/${id}?_method=PUT&_csrf=${tokenHost}`); for(const [key,value] of Object.entries({...fields,title:'Updated coffee retreat'})) if(key !== 'amenities') edit = edit.field(`listing[${key}]`,String(value));
+  await edit.expect(302); const updated = await Listing.findById(id); assert.equal(updated.title,'Updated coffee retreat'); assert.equal(updated.image.url,created.image.url);
+  await host.post(`/listings?_csrf=${tokenHost}`).attach('image',Buffer.from('not image'),{filename:'fake.png',contentType:'image/png'}).expect(400);
+  await host.post(`/listings?_csrf=${tokenHost}`).attach('image',Buffer.from('<svg/>'),{filename:'bad.svg',contentType:'image/svg+xml'}).expect(400);
+  await host.post(`/listings/${id}?_method=DELETE`).type('form').send({_csrf:tokenHost}).expect(302); assert.equal((await Listing.findById(id)).status,'archived');
+});
+test('wishlist uses set semantics and survives requests', async () => {
+  for(let i=0;i<2;i++) await guest.post(`/listings/${listing.id}/wishlist`).set('accept','application/json').send({_csrf:tokenGuest,action:'save'}).expect(200);
+  const user = await User.findOne({username:'guest'}); assert.equal(user.wishlist.length,1); assert.match((await guest.get('/wishlist')).text,/Coorg garden retreat/);
+  await guest.post(`/listings/${listing.id}/wishlist`).set('accept','application/json').send({_csrf:tokenGuest,action:'remove'}).expect(200); assert.equal((await User.findById(user._id)).wishlist.length,0);
+});
+test('booking rejects past dates, invalid calendar dates, reversed dates, excessive guests and host self-booking', async () => {
+  for(const payload of [{checkIn:date(-1),checkOut:date(2),guests:1},{checkIn:date(5),checkOut:date(4),guests:1},{checkIn:date(5),checkOut:date(6),guests:9},{checkIn:'2030-02-30',checkOut:'2030-03-03',guests:1}]) await guest.post(`/listings/${listing.id}/book`).type('form').send({_csrf:tokenGuest,...payload}).expect(400);
+  await host.post(`/listings/${listing.id}/book`).type('form').send({_csrf:tokenHost,checkIn:date(5),checkOut:date(7),guests:1}).expect(400);
+});
+test('backend pricing ignores submitted total and includes configured fees/tax', async () => {
+  const id = await pending(guest,tokenGuest,20,22), booking = await Booking.findById(id); assert.equal(booking.pricing.subtotal,4000); assert.equal(booking.pricing.service,200); assert.equal(booking.pricing.tax,440); assert.equal(booking.pricing.total,4840);
+  const response = await guest.get(`/bookings/${id}`).expect(200); assert.match(response.text,/Demonstration checkout/);
+  await other.get(`/bookings/${id}`).expect(404); await host.get(`/bookings/${id}`).expect(200);
+  await guest.post(`/bookings/${id}/fail`).type('form').send({_csrf:tokenGuest}).expect(302); assert.equal(await Payment.countDocuments({booking:id}),0);
+});
+test('simultaneous overlapping checkout allows exactly one winner, no duplicate payment, cancellation releases dates', async () => {
+  const id1 = await pending(guest,tokenGuest), id2 = await pending(other,tokenOther);
+  await guest.post(`/bookings/${id1}/confirm`).send({_csrf:tokenGuest}).expect(302);
+  await other.post(`/bookings/${id2}/confirm`).send({_csrf:tokenOther}).expect(302);
+  const approve = id => admin.post(`/admin/bookings/${id}/approve`).send({_csrf:tokenAdmin});
+  const results = await Promise.all([approve(id1),approve(id2)]);
+  assert.deepEqual(results.map(r=>r.status).sort(),[302,409]);
+  const index = results.findIndex(r=>r.status===302), id = index ? id2 : id1, agent = index ? other : guest, csrf = index ? tokenOther : tokenGuest;
+  await approve(id).expect(302);
+  assert.equal(await Payment.countDocuments({booking:id}),1); assert.equal((await Booking.findById(id)).paid,false); assert.equal((await Listing.findById(listing.id)).reservations.length,1);
+  const available = await request(app).get('/listings').query({checkIn:date(5),checkOut:date(7)}); assert.doesNotMatch(available.text,/Coorg garden retreat/);
+  await agent.post(`/bookings/${id}/cancel`).type('form').send({_csrf:csrf}).expect(302); assert.equal((await Listing.findById(listing.id)).reservations.length,0); assert.equal((await Payment.findOne({booking:id})).status,'cancelled');
+  const loser = index ? guest : other, loserCsrf = index ? tokenGuest : tokenOther, loserId = index ? id1 : id2;
+  await approve(loserId).expect(302);
+});
+test('price changes invalidate pending quote, and archived property cannot be booked', async () => {
+  const id = await pending(guest,tokenGuest,30,32); await Listing.updateOne({_id:listing.id},{$set:{price:2100}});
+  await guest.post(`/bookings/${id}/confirm`).send({_csrf:tokenGuest}).expect(302); await admin.post(`/admin/bookings/${id}/approve`).send({_csrf:tokenAdmin}).expect(409);
+  await Listing.updateOne({_id:listing.id},{$set:{price:2000,status:'archived'}});
+  await guest.post(`/listings/${listing.id}/book`).type('form').send({_csrf:tokenGuest,checkIn:date(35),checkOut:date(36),guests:1}).expect(404);
+  await Listing.updateOne({_id:listing.id},{$set:{status:'approved'}});
+});
+test('completed-stay reviews, duplicate prevention, editing and authorization', async () => {
+  const user = await User.findOne({username:'guest'});
+  const booking = await Booking.create({listing:listing._id,user:user._id,host:listing.owner,title:listing.title,checkIn:date(-5),checkOut:date(-3),guests:1,status:'completed',pricing:{total:2000}});
+  const payload = {_csrf:tokenGuest,booking:booking.id,review:{rating:5,comment:'A lovely quiet stay.'}};
+  await guest.post(`/listings/${listing.id}/reviews`).send(payload).expect(302); await guest.post(`/listings/${listing.id}/reviews`).send(payload).expect(409);
+  const review = await Review.findOne({booking:booking.id});
+  await other.post(`/listings/${listing.id}/reviews/${review.id}?_method=DELETE`).send({_csrf:tokenOther}).expect(403);
+  await guest.post(`/listings/${listing.id}/reviews/${review.id}?_method=PUT`).send({_csrf:tokenGuest,review:{rating:4,comment:'Updated review after my stay.'}}).expect(302); assert.equal((await Review.findById(review.id)).rating,4);
+  await guest.post(`/listings/${listing.id}/reviews`).send({...payload,booking:new mongoose.Types.ObjectId()}).expect(403);
+  await admin.post(`/listings/${listing.id}/reviews/${review.id}?_method=DELETE`).send({_csrf:tokenAdmin}).expect(302); assert.equal(await Review.countDocuments({_id:review.id}),0);
+});
+test('contact persistence, profile update, and unconfigured recovery response', async () => {
+  const agent = request.agent(app), csrf = token(await agent.get('/contact'));
+  await agent.post('/contact').type('form').send({_csrf:csrf,name:'Visitor',email:'visitor@example.test',message:'Please help with my upcoming stay.'}).expect(302); assert.equal(await require('../models/contact').countDocuments(),1);
+  await guest.post('/profile').send({_csrf:tokenGuest,displayName:'Guest Person',bio:'Love quiet stays.',email:'guest@example.test'}).expect(302); assert.equal((await User.findOne({username:'guest'})).displayName,'Guest Person');
+  await agent.post('/forgot-password').type('form').send({_csrf:csrf,email:'guest@example.test'}).expect(302); assert.match((await agent.get('/forgot-password')).text,/not configured/);
+});
+test('admin suspension revokes sessions and moderation changes visibility', async () => {
+  const u = await User.findOne({username:'other'});
+  await admin.post(`/admin/users/${u.id}`).send({_csrf:tokenAdmin,action:'suspend',reason:'Test moderation decision'}).expect(302); await other.get('/dashboard').expect(302);
+  await admin.post(`/admin/users/${u.id}`).send({_csrf:tokenAdmin,action:'restore'}).expect(302);
+  await admin.post(`/admin/listings/${listing.id}`).send({_csrf:tokenAdmin,status:'changes requested',reason:'Review required'}).expect(302); await guest.get(`/listings/${listing.id}`).expect(404);
+  await admin.post(`/admin/listings/${listing.id}`).send({_csrf:tokenAdmin,status:'approved'}).expect(403); await Listing.updateOne({_id:listing.id},{$set:{status:'approved'}});
+});
+test('password changes revoke other sessions and reset links are single-use', async () => {
+  const [session,t] = await signIn('guest');
+  await session.post('/profile/password').send({_csrf:t,oldPassword:password,password:'Changed-password-2026!',confirmPassword:'Changed-password-2026!'}).expect(302); await guest.get('/profile').expect(302);
+  const resetToken = require('node:crypto').randomBytes(32).toString('hex');
+  await User.updateOne({username:'guest'},{$set:{resetHash:require('node:crypto').createHash('sha256').update(resetToken).digest('hex'),resetExpires:new Date(Date.now()+60000)}});
+  const resetAgent = request.agent(app), csrf = token(await resetAgent.get(`/reset-password/${resetToken}`));
+  await resetAgent.post(`/reset-password/${resetToken}`).send({_csrf:csrf,password,confirmPassword:password}).expect(302); await resetAgent.post(`/reset-password/${resetToken}`).send({_csrf:csrf,password,confirmPassword:password}).expect(400);
+});
+test('seed is opt-in, non-destructive and repeatable with all 11 categories', async () => {
+  const seed = require('../init').seed; await assert.rejects(()=>seed({password}),/ALLOW_DEMO_SEED/);
+  await seed({password:'Seed-test!',allow:true}); const count = await Listing.countDocuments(); await seed({password:'Seed-test!',allow:true}); assert.equal(await Listing.countDocuments(),count);
+  assert.equal(await Listing.countDocuments({demoKey:{$exists:true}}),33); assert.equal((await Listing.distinct('category',{demoKey:{$exists:true}})).length,11); assert.ok(await Listing.findById(listing.id));
+});
+test('desktop/tablet/mobile browser interactions and screenshots', { timeout: 60000 }, async t => {
+  if(process.env.BROWSER_TESTS !== 'true') { t.skip('Set BROWSER_TESTS=true after installing Playwright Chromium.'); return; }
+  const { chromium } = require('@playwright/test');
+  const browser = await chromium.launch({headless:true});
+  try {
+    const page = await browser.newPage(), errors = []; page.on('pageerror',error=>errors.push(error.message));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    for(const [name,width,height] of [['desktop',1440,1000],['tablet',768,1024],['mobile',390,844]]) {
+      await page.setViewportSize({width,height}); await page.goto(base+'/listings'); await page.locator('.property-card').first().waitFor();
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+      await page.screenshot({path:`test-results/${name}.png`,fullPage:true});
+    }
+    await page.locator('#stay-search').fill('Coorg garden');
+    const suggestion=page.locator('#matches a').filter({hasText:'Coorg garden retreat'}).first();
+    await suggestion.click();await page.waitForURL(base+'/listings/'+listing.id);
+    await page.goto(base+'/recent');await page.getByRole('heading',{name:listing.title}).waitFor();
+    await page.goto(base+'/listings');
+    await page.getByRole('button',{name:'Menu',exact:true}).click(); await page.getByRole('link',{name:'Log in',exact:true}).click();
+    await page.getByLabel('Username or email',{exact:true}).fill('guest'); await page.getByLabel('Password',{exact:true}).fill(password); await page.getByRole('button',{name:'Log in',exact:true}).click(); await page.waitForURL('**/dashboard');
+    await page.goto(base+'/listings'); await page.locator('.categories a').filter({hasText:'Farms'}).click(); await page.waitForFunction(()=>location.search.includes('category=Farms')); assert.ok(await page.locator('.property-card').count()>0);
+    await page.locator('.heart').first().click(); await page.locator('.heart[aria-pressed=true]').first().waitFor();
+    await page.getByLabel('Display nightly price after demo tax').check(); assert.match(await page.locator('#tax-caption').textContent(),/includes/);
+    await page.goto(base+`/listings/${listing.id}`); await page.getByLabel('Check-in',{exact:true}).fill(date(60)); await page.getByLabel('Check-out',{exact:true}).fill(date(62)); await page.getByRole('button',{name:'Review reservation'}).click(); await page.waitForURL(/\/bookings\//); await page.getByRole('button',{name:'Submit for verification'}).click(); await page.getByText('Pending verification',{exact:true}).waitFor();
+    assert.deepEqual(errors,[]);
+  } finally { await browser.close(); }
+});
+test('discovery respects budget and planner edits require ownership', async () => {
+  const [traveler,csrf]=await signIn('guest');
+  await traveler.get('/destinations').expect(200);
+  await traveler.get('/recent').expect(200);
+  await traveler.get('/compare').query({ids:listing.id}).expect(200);
+  const empty=await traveler.get('/surprise?budget=1').expect(200);
+  assert.match(empty.text,/No matching stays/);
+  const response=await traveler.get('/listings').query({q:'Coorg for two people under 2400'}).expect(200);
+  assert.match(response.text,/Coorg garden retreat/);
+  const plan={_csrf:csrf,destination:'Coorg',start:date(50),end:date(52),budget:6000,expenses:4800,itinerary:'Day one: coffee estate',notes:'Morning arrival'};
+  await traveler.post('/planner').type('form').send(plan).expect(302);
+  const trip=await require('../models/trip').findOne({destination:'Coorg'});
+  assert.match((await traveler.get('/planner').expect(200)).text,/Morning arrival/);
+  await host.post('/planner').type('form').send({...plan,_csrf:tokenHost,id:trip.id}).expect(404);
+});
+test('owner reviews a host application and customer cannot publish directly',async()=>{
+  const seededOwner=await User.findOne({username:'nobiowner'});seededOwner.username='platform_owner';await seededOwner.setPassword(password);await seededOwner.save();
+  const [owner,ownerToken]=await signIn('platform_owner');
+  const [candidate,t]=await signIn('guest');
+  await candidate.post('/listings').send({_csrf:t}).expect(403);
+  await candidate.post('/become-host').send({_csrf:t,name:'Travel Host',email:'guest@example.test',phone:'1234567890',city:'Coorg',state:'Karnataka',experience:'',propertyType:'Villa',reason:'I own a villa',terms:'yes'}).expect(302);
+  const application=await require('../models/application').findOne({user:(await User.findOne({username:'guest'})).id});
+  assert.equal(application.status,'pending');
+  await owner.get('/admin/settings').expect(200);
+  await owner.post('/admin/host-applications/'+application.id).send({_csrf:ownerToken,status:'approved'}).expect(302);
+  await candidate.get('/host').expect(200);
+  const pending=await Listing.create({...fields,title:'Hidden Beach Villa',owner:application.user});
+  await request(app).get('/listings/'+pending.id).expect(404);
+  assert.equal((await request(app).get('/listings/suggestions?q=Hidden')).body.length,0);
+  await candidate.post('/admin/listings/'+pending.id).send({_csrf:t,status:'approved'}).expect(403);
+  await owner.post('/admin/listings/'+pending.id).send({_csrf:ownerToken,status:'approved'}).expect(302);
+  assert.equal((await request(app).get('/listings/suggestions?q=Hidden')).body[0].label,'Hidden Beach Villa');
+});
+test('owner publishes immediately, host needs owner review, public discovery agrees on status',async()=>{
+  const [operator,csrf]=await signIn('platform_owner');
+  let upload=operator.post('/listings?_csrf='+csrf);
+  for(const [key,value] of Object.entries({...fields,title:'Owner catalog suite',price:1800}))if(key!=='amenities')upload=upload.field('listing['+key+']',String(value));
+  const created=await upload.expect(302);
+  const id=created.headers.location.split('/').pop();
+  const property=await Listing.findById(id);
+  assert.equal(property.status,'approved');assert.equal(String(property.approvedBy),String(property.owner));
+  for(const suffix of ['','&maxPrice=2000','&category=Farms'])assert.match((await request(app).get('/listings?q=Owner+catalog+suite'+suffix).expect(200)).text,/Owner catalog suite/);
+  await operator.get('/owner/dashboard?section=properties').expect(200);
+  await operator.post('/admin/listings/'+id).send({_csrf:csrf,status:'unpublished'}).expect(302);
+  await request(app).get('/listings/'+id).expect(404);
+  await operator.post('/admin/listings/'+id).send({_csrf:csrf,status:'approved'}).expect(302);
+  await request(app).get('/listings/'+id).expect(200);
+});

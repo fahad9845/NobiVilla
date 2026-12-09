@@ -1,83 +1,111 @@
-const Listing = require("../models/listing")
-const express = require('express');
-const fetch = require('node-fetch');
-
-module.exports.index =  async (req, res) =>{
-    const allListings = await Listing.find({});
-    res.render("listings/index.ejs", { allListings });
-    
-}
-
-module.exports.rendernewForm = (req, res) =>{
-    res.render("listings/new.ejs")
-}
-
-
-module.exports.showListing = async (req, res) => {
-  const { id } = req.params;
-  const listing = await Listing.findById(id)
-    .populate("owner")
-    .populate({ path: "reviews", populate: { path: "author" } });
-
-  if (!listing) {
-    req.flash("error", "Listing not found");
-    return res.redirect("/listings");
+const mongoose = require('mongoose');
+const Listing = require('../models/listing');
+const Booking = require('../models/booking');
+const Review = require('../models/review');
+const User = require('../models/user');
+const config = require('../config');
+const { listingSchema, validate } = require('../schema');
+const { dates } = require('../utils/pricing');
+const { saveImages } = require('../utils/uploads');
+const { notify } = require('../utils/notify');
+const ErrorResponse = require('../utils/ExpressError');
+const publicStatus = { status: 'approved' };
+exports.publicStatus = publicStatus;
+exports.index = async (req, res) => {
+  const q = {...req.query};
+  if (typeof q.q === 'string') {
+    const budget = q.q.match(/\bunder\s*[^\d\s]{0,2}\s*([\d,]+)/i);
+    const guests = q.q.match(/\bfor\s+(one|two|three|four|five|six|\d+)\s+(?:people|guests?)/i);
+    if (budget) { q.maxPrice ||= budget[1].replaceAll(',',''); q.q=q.q.replace(budget[0],''); }
+    if (guests) { q.guests ||= String(({one:1,two:2,three:3,four:4,five:5,six:6})[guests[1].toLowerCase()] || guests[1]); q.q=q.q.replace(guests[0],''); }
+    if (/swimming pools?/i.test(q.q)) { q.amenity ||= 'Pool'; q.q=q.q.replace(/swimming pools?/ig,''); }
+    q.q=q.q.replace(/\b(suggest|a|an|weekend|stay|stays|with|in|for|me)\b/gi,' ').trim().replace(/\s+/g,' ');
   }
-
-  res.render("listings/show", { listing });
+  for (const value of Object.values(q)) if (typeof value !== 'string') throw new ErrorResponse(400, 'Invalid search filter.');
+  const match = { ...publicStatus };
+  const and = [];
+  if(q.offers === 'yes') match.discountPercent = { $gt:0 };
+  if (q.q) {
+    const pattern = q.q.slice(0, 120).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    and.push({ $or: ['title', 'location', 'state', 'country','category','amenities'].map(key => ({ [key]: { $regex: pattern, $options: 'i' } })) });
+  }
+  if (q.category) { if (!config.categories.includes(q.category)) throw new ErrorResponse(400, 'Unknown category.'); match.category = q.category; }
+  const number = (key, min, max) => { const n = Number(q[key]); if (!Number.isFinite(n) || n < min || n > max) throw new ErrorResponse(400, `Invalid ${key} filter.`); return n; };
+  if (q.minPrice || q.maxPrice) { match.price = {}; if (q.minPrice) match.price.$gte = number('minPrice', 0, 1000000); if (q.maxPrice) match.price.$lte = number('maxPrice', 0, 1000000); }
+  if(q.luxury==='yes')match.price={...match.price,$gt:10000};
+  for (const key of ['guests', 'bedrooms', 'bathrooms']) if (q[key]) match[key] = { $gte: number(key, 0, 100) };
+  if (q.amenity) { if (!config.amenities.includes(q.amenity)) throw new ErrorResponse(400, 'Unknown amenity.'); match.amenities = q.amenity; }
+  if (q.checkIn || q.checkOut) {
+    const stay = dates(q);
+    match.reservations = { $not: { $elemMatch: { checkIn: { $lt: stay.checkOut }, checkOut: { $gt: stay.checkIn } } } };
+    and.push({ $or: [{ availableFrom: null }, { availableFrom: { $lte: stay.checkIn } }] }, { $or: [{ availableUntil: null }, { availableUntil: { $gte: stay.checkOut } }] });
+  }
+  if (and.length) match.$and = and;
+  const page = q.page ? number('page', 1, 10000) : 1;
+  if (!Number.isInteger(page)) throw new ErrorResponse(400, 'Invalid page.');
+  const pipeline = [{ $match: match }, { $lookup: { from: 'reviews', localField: 'reviews', foreignField: '_id', as: 'reviewData' } },
+    { $addFields: { rating: { $ifNull: [{ $avg: '$reviewData.rating' }, 0] }, reviewCount: { $size: '$reviewData' } } }];
+  if (q.rating) pipeline.push({ $match: { rating: { $gte: number('rating', 0, 5) } } });
+  const sort = { low: { price: 1 }, high: { price: -1 }, rating: { rating: -1 }, recent: { createdAt: -1 } }[q.sort || 'recent'];
+  if (!sort) throw new ErrorResponse(400, 'Unknown sort option.');
+  pipeline.push({ $sort: { ...sort, _id: 1 } }, { $facet: { items: [{ $skip: (page - 1) * 12 }, { $limit: 12 }, { $project: { reservations: 0, reviewData: 0 } }], count: [{ $count: 'total' }] } });
+  const [result] = await Listing.aggregate(pipeline);
+  const total = result.count[0]?.total || 0;
+  const url = changes => '/listings?' + new URLSearchParams({ ...q, ...changes }).toString();
+  res.render('listings/index', { allListings: result.items, total, page, pages: Math.ceil(total / 12), url });
 };
-
-module.exports.createListing = async(req,res) => {
-    let url = req.file.path;
-    let filename = req.file.filename;
-       
-     const newListing=new Listing(req.body.listing);
-     
-    newListing.owner = req.user._id;
-
-    newListing.image = {url,filename }
-    await newListing.save();
-    req.flash("success", "New Listing Created!")
-    res.redirect("/listings")
-
+exports.rendernewForm = (req, res) => res.render('listings/form', { listing: null, title: 'Become a Host · NobiVilla' });
+exports.renderEditForm = (req, res) => res.render('listings/form', { listing: req.listing, title: 'Edit property · NobiVilla' });
+exports.showListing = async (req, res) => {
+  const listing = await Listing.findById(req.params.id).populate('owner').populate({ path: 'reviews', populate: { path: 'author' } });
+  if (!listing || (listing.status !== 'approved' && !['admin','superadmin'].includes(req.user?.role) && !listing.owner?._id.equals(req.user?._id))) throw new ErrorResponse(404, 'Property not available.');
+  if(req.user && listing.status==='approved'){
+    await User.updateOne({_id:req.user._id},[{$set:{recentlyViewed:{$slice:[{$concatArrays:[[listing._id],{$filter:{input:{$ifNull:['$recentlyViewed',[]]},as:'id',cond:{$ne:['$$id',listing._id]}}}]},20]}}}]);
+  } else if(!req.user && listing.status==='approved'){
+    req.session.recentlyViewed=[listing.id,...(req.session.recentlyViewed||[]).filter(id=>id!==listing.id)].slice(0,20);
+  }
+  const eligible = req.user ? await Booking.find({ user: req.user._id, listing: listing._id, status: { $in: ['confirmed', 'completed'] }, checkOut: { $lte: new Date() } }) : [];
+  const reviewed = await Review.find({ booking: { $in: eligible.map(b => b._id) } }).distinct('booking');
+  const unavailable = await Booking.find({listing:listing._id,status:{$in:['confirmed','Confirmed']},checkOut:{$gt:new Date()}}).select('checkIn checkOut -_id').sort({checkIn:1}).lean();
+  res.render('listings/show', { listing, unavailable, eligible: eligible.filter(b => !reviewed.some(id => id.equals(b._id))), title: `${listing.title} · NobiVilla` });
 };
-module.exports.renderEditForm = async(req, res) =>{
-    let { id } = req.params;
-    const listing = await Listing.findById(id);
-    if (!listing){
-        req.flash("error", "Listing you requested does not exist")
-        return res.redirect("/listings")
-    }
-
-    let originalImgaeUrl = listing.image.url;
-    originalImgaeUrl = originalImgaeUrl.replace("/upload", "/upload/w_250")
-    res.render("listings/edit.ejs", { listing, originalImgaeUrl })
-
+exports.createListing = async (req, res) => {
+  const data = validate(listingSchema, req.body.listing);
+  const images = await saveImages(req.files);
+  const listing = await Listing.create({ ...data, images, ...(images.length ? { image: images[0] } : {}), owner: req.user._id, catalogVersion:2, approvedBy:req.user.role==='superadmin' && req.body.intent!=='draft'?req.user._id:undefined, status: req.body.intent === 'draft' ? 'draft' : req.user.role==='superadmin'?'approved':'pending' });
+  if(listing.status==='pending'){
+    const reviewers=await User.find({suspended:false,$or:[{role:'superadmin'},{role:'admin',permissions:'properties'}]}).select('_id');
+    await Promise.all(reviewers.map(user=>notify(user._id,'Property awaiting approval: '+listing.title,'/admin')));
+  }
+  await notify(req.user._id, 'Your property has been created.', `/listings/${listing.id}`);
+  req.flash('success', listing.status==='approved'?'Property published.':listing.status==='draft'?'Draft saved.':'Property saved for review.'); res.redirect(`/listings/${listing.id}`);
 };
-
-module.exports.updateListing = async (req, res) => {
-    
-    let { id } = req.params;
-  
-    let listing = await Listing.findByIdAndUpdate(id, { ...req.body.listing });
-    
-    if (req.file != "undefined"){
-        let url = req.file.path;
-        let filename = req.file.filename;
-        listing.image= {url,filename };
-        await listing.save();
-    }
-    
-   
-    req.flash("success", "Listing Updated!")
-    res.redirect(`/listings/${id}`);
+exports.updateListing = async (req, res) => {
+  const data = validate(listingSchema, req.body.listing), images = await saveImages(req.files);
+  // The listing write serializes with reservation writes in checkout transactions.
+  await mongoose.connection.transaction(async session => {
+    const listing = await Listing.findById(req.params.id).session(session);
+    const upcoming = await Booking.find({ listing: listing._id, status: 'confirmed', checkOut: { $gt: new Date() } }).session(session);
+    if (upcoming.some(b => b.guests > data.guests || (data.availableFrom && b.checkIn < data.availableFrom) || (data.availableUntil && b.checkOut > data.availableUntil))) throw new ErrorResponse(409, 'These changes conflict with a confirmed reservation.');
+    Object.assign(listing, data);
+    if (!data.availableFrom) { listing.availableFrom = undefined; listing.availableUntil = undefined; }
+    if (data.latitude === undefined) { listing.latitude = undefined; listing.longitude = undefined; }
+    if (images.length) { listing.images = images; listing.image = images[0]; }
+    if(req.user.role!=='superadmin'){ listing.status='pending'; listing.approvedBy=undefined; }
+    await listing.save({ session });
+  });
+  req.flash('success', 'Property updated.'); res.redirect(`/listings/${req.params.id}`);
 };
-
-module.exports.destroyListing = async (req, res) =>{
-    let { id } =req.params;
-    let deletedListing = await Listing.findByIdAndDelete(id);
-    req.flash("success", "Listing Deleted")
-    
-    console.log(deletedListing);
-    res.redirect("/listings");
-}
+exports.destroyListing = async (req, res) => {
+  await Listing.updateOne({ _id: req.params.id }, { $set: { status: 'archived' } });
+  req.flash('success', 'Property archived. Existing reservations and receipts are preserved.'); res.redirect('/host');
+};
+exports.wishlist = async (req, res) => {
+  const listing = await Listing.findOne({ _id: req.params.id, ...publicStatus });
+  if (!listing) throw new ErrorResponse(404, 'Property not found.');
+  if (!['save', 'remove'].includes(req.body.action)) throw new ErrorResponse(400, 'Invalid wishlist action.');
+  const saved = req.body.action === 'save';
+  await User.updateOne({ _id: req.user._id }, saved ? { $addToSet: { wishlist: listing._id } } : { $pull: { wishlist: listing._id } });
+  if (req.get('accept') === 'application/json') return res.json({ saved });
+  req.flash('success', saved ? 'Property saved.' : 'Property removed from wishlist.'); res.redirect('/wishlist');
+};

@@ -1,49 +1,19 @@
-const mongoose = require("mongoose");
-const Schema = mongoose.Schema;
-const Review = require("./review.js");
-
-const listingSchema = new Schema({
-    title: {
-        type: String,
-        required: true
-    },
-    description: String,
-    image: {
-        url: {
-            type: String,
-            default:
-                "https://images.unsplash.com/photo-1625505826533-5c80aca7d157?ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxzZWFyY2h8MTJ8fGdvYXxlbnwwfHwwfHx8MA%3D%3D&auto=format&fit=crop&w=800&q=60",
-            set: (v) =>
-                v === ""
-                    ? "https://images.unsplash.com/photo-1625505826533-5c80aca7d157?ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxzZWFyY2h8MTJ8fGdvYXxlbnwwfHwwfHx8MA%3D%3D&auto=format&fit=crop&w=800&q=60"
-                    : v,
-        },
-        filename: String,
-    },
-    price: Number,
-    location: String,
-    country: String,
-
- 
-
-    reviews: [
-        {
-            type: Schema.Types.ObjectId,
-            ref: "Review"
-        }
-    ],
-    owner: {
-        type: Schema.Types.ObjectId,
-        ref: "User"
-    }
-});
-
-listingSchema.post("findOneAndDelete", async (listing) =>{
-    if(listing) {
-        await Review.deleteMany({_id:{$in : listing.reviews}})
-    }
-   
-})
-
-const Listing = mongoose.model("Listing", listingSchema);
-module.exports = Listing;
+const mongoose = require('mongoose');
+const { categories, amenities } = require('../config');
+const { Schema } = mongoose;
+const image = { url: String, filename: String };
+const schema = new Schema({
+  title: { type: String, required: true, maxlength: 120 }, description: { type: String, required: true, maxlength: 6000 },
+  image: { url: { type: String, default: '/images/property.svg' }, filename: String }, images: [image],
+  price: { type: Number, required: true, min: 1, max: 1000000 }, cleaningFee: { type: Number, default: 0, min: 0 }, discountPercent: { type: Number, default: 0, min: 0, max: 90 },
+  location: { type: String, required: true }, state: String, country: { type: String, required: true },
+  category: { type: String, enum: categories, default: 'Rooms' }, guests: { type: Number, default: 2, min: 1, max: 50 },
+  bedrooms: { type: Number, default: 1, min: 0 }, bathrooms: { type: Number, default: 1, min: 0 }, beds: { type: Number, default: 1, min: 1 },
+  amenities: [{ type: String, enum: amenities }], houseRules: { type: String, maxlength: 3000 },
+  availableFrom: Date, availableUntil: Date, latitude: Number, longitude: Number,
+  legacyProperty: Boolean, catalogVersion: Number, approvedBy: {type:Schema.Types.ObjectId,ref:'User'}, moderationReason: String, status: { type: String, enum: ['draft','under review','changes requested','unpublished','suspended','approved', 'pending', 'rejected', 'archived'], default: 'pending', index: true },
+  owner: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true }, reviews: [{ type: Schema.Types.ObjectId, ref: 'Review' }],
+  reservations: [{ booking: Schema.Types.ObjectId, checkIn: Date, checkOut: Date }], demoKey: { type: String, unique: true, sparse: true }
+}, { timestamps: true });
+schema.index({ category: 1, price: 1 });
+module.exports = mongoose.model('Listing', schema);

@@ -1,0 +1,6 @@
+<% layout('/layouts/portal') %>
+<main class="owner-tools"><header class="portal-top"><a href="/admin/dashboard">Administrator dashboard</a><%- include('../includes/theme-button') %></header>
+<h1>Account security</h1><%- include('../includes/flash') %>
+<section class="panel"><p>Email verification: <%= currUser.emailVerified ? 'Verified' : 'Unverified' %></p><a href="/admin/dashboard?section=password">Change password</a>
+<h2>Active sessions (<%= sessions.length %>)</h2><% for(const session of sessions){ %><p>Signed in <%= session.loginAt || "Time unavailable" %> ? Expires <%= session.expires || "when browser closes" %></p><% } %><p><a href="/admin/forgot-password">Password recovery</a></p><form method="post" action="/admin/security"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><label>Current password<input type="password" name="currentPassword" required autocomplete="current-password"></label><button name="action" value="others">Sign out other devices</button><button name="action" value="all">Sign out all devices</button></form></section>
+<section class="panel"><h2>Recent account activity</h2><% for(const event of events){ %><p><%= date(event.createdAt) %> · <%= event.action %></p><% } %></section></main>

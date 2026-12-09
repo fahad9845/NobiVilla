@@ -1,0 +1,109 @@
+<% layout('/layouts/boilerplate') %>
+<%
+  const pendingListings = listings.filter(l => ['pending', 'under review', 'changes requested', 'draft'].includes(l.status));
+  const approvedListings = listings.filter(l => l.status === 'approved');
+  const rejectedListings = listings.filter(l => ['rejected', 'suspended', 'unpublished', 'archived'].includes(l.status));
+  const requestBookings = bookings.filter(b => b.status === 'submitted');
+  const upcomingBookings = bookings.filter(b => b.status === 'confirmed');
+  const otherBookings = bookings.filter(b => !['submitted', 'confirmed'].includes(b.status));
+  const verifiedRevenue = bookings.filter(b => b.paid && ['confirmed', 'completed'].includes(b.status)).reduce((n, b) => n + (b.hostEarnings ?? b.pricing?.total ?? 0), 0);
+  const completedDemoValue = bookings.filter(b => b.status === 'completed').reduce((n, b) => n + (b.hostEarnings ?? b.pricing?.total ?? 0), 0);
+%>
+<section class="page-heading row-between">
+  <div>
+    <p class="eyebrow">HOST DASHBOARD</p>
+    <h1>Make room for great stays.</h1>
+    <p class="muted">@<%= currUser.username %> · <%= currUser.email %></p>
+  </div>
+  <div class="actions">
+    <a href="/listings/new" class="button">+ Add new property</a>
+    <a href="/profile" class="button secondary">Profile settings</a>
+    <a href="/profile#password" class="button secondary">Change password</a>
+    <form method="post" action="/logout" class="inline-form">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <button type="submit" class="secondary">Logout</button>
+    </form>
+  </div>
+</section>
+
+<div class="stats">
+  <div class="panel"><strong><%= listings.length %></strong><span>My properties</span></div>
+  <div class="panel"><strong><%= pendingListings.length %></strong><span>Pending approvals</span></div>
+  <div class="panel"><strong><%= approvedListings.length %></strong><span>Approved properties</span></div>
+  <div class="panel"><strong><%= rejectedListings.length %></strong><span>Rejected / paused</span></div>
+  <div class="panel"><strong><%= requestBookings.length %></strong><span>Booking requests</span></div>
+  <div class="panel"><strong><%= upcomingBookings.length %></strong><span>Confirmed stays</span></div>
+  <div class="panel"><strong><%= money(verifiedRevenue) %></strong><span>Verified host earnings</span></div>
+  <div class="panel"><strong><%= money(completedDemoValue) %></strong><span>Completed demo stay value</span></div>
+</div>
+
+<h2>My Properties — Approved (<%= approvedListings.length %>)</h2>
+<div class="property-grid">
+  <% approvedListings.forEach(item => { %>
+    <article class="panel">
+      <img class="thumbnail" src="<%= item.image?.url || '/images/property.svg' %>" alt="<%= item.title %>" loading="lazy">
+      <h3><a href="/listings/<%= item.id %>"><%= item.title %></a></h3>
+      <p><span class="badge"><%= item.status %></span><%= item.moderationReason ? ' — ' + item.moderationReason : '' %></p>
+      <p><%= money(item.price) %> / night</p>
+      <p class="caption">Availability: <%= item.availableFrom ? `${date(item.availableFrom)} to ${date(item.availableUntil)}` : 'Open year-round' %> · <%= (item.reservations || []).length %> active reservations</p>
+      <a href="/listings/<%= item.id %>/edit" class="button secondary">Edit &amp; availability</a>
+    </article>
+  <% }) %>
+</div>
+<% if (!approvedListings.length) { %><p class="empty">No approved properties yet. Submitted properties appear publicly after platform owner approval.</p><% } %>
+
+<h2>Pending Property Approvals (<%= pendingListings.length %>)</h2>
+<div class="property-grid">
+  <% pendingListings.forEach(item => { %>
+    <article class="panel">
+      <img class="thumbnail" src="<%= item.image?.url || '/images/property.svg' %>" alt="<%= item.title %>" loading="lazy">
+      <h3><a href="/listings/<%= item.id %>"><%= item.title %></a></h3>
+      <p><span class="badge"><%= item.status %></span><%= item.moderationReason ? ' — ' + item.moderationReason : '' %></p>
+      <p><%= money(item.price) %> / night</p>
+      <a href="/listings/<%= item.id %>/edit" class="button secondary">Edit &amp; availability</a>
+    </article>
+  <% }) %>
+</div>
+<% if (!pendingListings.length) { %><p class="empty">No properties awaiting approval.</p><% } %>
+
+<% if (rejectedListings.length) { %>
+  <h2>Rejected &amp; Unpublished Properties (<%= rejectedListings.length %>)</h2>
+  <div class="property-grid">
+    <% rejectedListings.forEach(item => { %>
+      <article class="panel">
+        <img class="thumbnail" src="<%= item.image?.url || '/images/property.svg' %>" alt="<%= item.title %>" loading="lazy">
+        <h3><a href="/listings/<%= item.id %>"><%= item.title %></a></h3>
+        <p><span class="badge"><%= item.status %></span><%= item.moderationReason ? ' — ' + item.moderationReason : '' %></p>
+        <p><%= money(item.price) %> / night</p>
+        <a href="/listings/<%= item.id %>/edit" class="button secondary">Correct and resubmit</a>
+      </article>
+    <% }) %>
+  </div>
+<% } %>
+
+<h2>Booking Requests</h2>
+<%- include('../includes/booking-list', { items: requestBookings }) %>
+
+<h2>Upcoming Confirmed Reservations</h2>
+<%- include('../includes/booking-list', { items: upcomingBookings }) %>
+
+<h2>Other Bookings</h2>
+<%- include('../includes/booking-list', { items: otherBookings }) %>
+
+<section class="panel" id="host-notifications">
+  <div class="row-between">
+    <h2>Notifications</h2>
+    <form method="post" action="/notifications/read">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <button class="secondary">Mark all read</button>
+    </form>
+  </div>
+  <% if (!notifications || !notifications.length) { %><p>You’re all caught up.</p><% } else { %>
+    <% notifications.forEach(n => { %>
+      <p class="notification <%= n.read ? 'muted' : '' %>">
+        <a href="<%= n.href || '/host/dashboard' %>"><%= n.message %></a>
+        <small>· <%= date(n.createdAt) %><%= n.read ? '' : ' · New' %></small>
+      </p>
+    <% }) %>
+  <% } %>
+</section>

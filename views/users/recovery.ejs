@@ -1,0 +1,21 @@
+<% layout('/layouts/boilerplate') %>
+<section class="narrow">
+  <h1><%= reset ? 'Reset your password' : 'Forgot your password?' %></h1>
+  <form class="panel" method="post" action="<%= reset ? ['/owner/forgot-password','/admin/forgot-password'].includes(recoveryPath) ? recoveryPath.replace('forgot-password','reset-password') : '/reset-password/' + token : recoveryPath %>">
+    <% if (reset) { %><input type="hidden" name="token" value="<%= token %>"><% } %>
+    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+    <% if (reset) { %>
+      <label>New password<input name="password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label>
+      <label>Confirm password<input type="password" name="confirmPassword" minlength="10" maxlength="128" autocomplete="new-password" required></label>
+      <div class="strength-meter" aria-hidden="true"><div class="strength-bar" data-strength-bar></div></div>
+      <output data-strength aria-live="polite"></output>
+    <% } else { %>
+      <p>Enter your registered email address. If an eligible account exists, we’ll send a 15-minute single-use reset link.</p>
+      <label>Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label>
+    <% } %>
+    <button><%= reset ? 'Reset password' : 'Request reset link' %></button>
+  </form>
+  <% const backLogin = typeof recoveryPath === 'string' && recoveryPath.startsWith('/owner/') ? '/owner/login' : typeof recoveryPath === 'string' && recoveryPath.startsWith('/admin/') ? '/admin/login' : typeof recoveryPath === 'string' && recoveryPath.startsWith('/host/') ? '/host/login' : '/login'; %>
+  <p><a href="<%= backLogin %>">← Back to login</a></p>
+  <% if (reset) { %><p><a href="<%= recoveryPath %>">Request a new reset link</a></p><% } %>
+</section>

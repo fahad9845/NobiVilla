@@ -1,0 +1,366 @@
+const Notification = require('../models/notification');
+const nodemailer = require('nodemailer');
+const config = require('../config');
+
+async function notify(user, message, href, eventKey) {
+  const result = eventKey
+    ? await Notification.updateOne({ eventKey }, { $setOnInsert: { user, message, href } }, { upsert: true })
+    : await Notification.create({ user, message, href });
+  if ((!eventKey || result.upsertedCount) && emailConfigured()) {
+    const owner = await require('../models/user').findOne({_id:user,role:'superadmin',suspended:false,emailVerified:true,optionalEmails:{$ne:false}});
+    if (owner) {
+      try { await sendTemplated(owner.email,'NobiVilla owner notification',{heading:'Platform update',bodyLines:[message],ctaLabel:'Open owner dashboard',ctaUrl:config.baseUrl+'/owner/dashboard'}); }
+      catch { /* Persisted notification remains available even if delivery fails. */ }
+    }
+  }
+  return result;
+}
+
+function localMail() {
+  return process.env.NODE_ENV !== 'production' && process.env.LOCAL_EMAIL_OUTBOX === 'true';
+}
+
+function emailConfigured() {
+  return localMail() || Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+}
+
+function smtpOptions() {
+  const port = Number(process.env.SMTP_PORT || 587);
+  const secure = process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : port === 465;
+  if (![465, 587].includes(port) || secure !== (port === 465)) throw new Error('Invalid SMTP security configuration.');
+  return {
+    host: process.env.SMTP_HOST,
+    port,
+    secure,
+    requireTLS: !secure,
+    tls: { rejectUnauthorized: true },
+    connectionTimeout: 10000,
+    socketTimeout: 15000,
+    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
+  };
+}
+
+let transporter, transportKey;
+function transport() {
+  const options = smtpOptions();
+  const key = JSON.stringify(options);
+  if (!transporter || key !== transportKey) {
+    transporter = nodemailer.createTransport(options);
+    transportKey = key;
+  }
+  return transporter;
+}
+
+function fromAddress() {
+  const address = process.env.MAIL_FROM_EMAIL || process.env.EMAIL_FROM || process.env.SMTP_USER;
+  const name = (process.env.MAIL_FROM_NAME || 'NobiVilla').replace(/["\r\n]/g, '').trim();
+  if (!address) return undefined;
+  if (process.env.MAIL_FROM_EMAIL && name) return `"${name}" <${address}>`;
+  return address;
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function renderEmailTemplate({ heading, bodyLines = [], ctaLabel, ctaUrl, footerNote }) {
+  const safeLines = bodyLines.filter(Boolean);
+  const textParts = [heading, '', ...safeLines];
+  if (ctaLabel && ctaUrl) textParts.push('', `${ctaLabel}: ${ctaUrl}`);
+  if (footerNote) textParts.push('', footerNote);
+  textParts.push('', 'NobiVilla · Thoughtful stays');
+
+  const html = `<!DOCTYPE html>
+<html lang="en"><body style="margin:0;padding:24px;background:#f8f7f4;font-family:'Segoe UI',Arial,sans-serif;color:#1c2421;">
+  <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #dce3dd;border-radius:14px;overflow:hidden;">
+    <div style="background:#12372A;color:#ffffff;padding:20px 26px;font-size:20px;font-weight:700;">NobiVilla<span style="color:#D94A4A;">.</span></div>
+    <div style="padding:26px;">
+      <h1 style="margin:0 0 14px;font-size:22px;color:#12372A;">${escapeHtml(heading)}</h1>
+      ${safeLines.map(line => `<p style="margin:0 0 12px;line-height:1.6;color:#243a32;">${escapeHtml(line)}</p>`).join('')}
+      ${ctaLabel && ctaUrl ? `<p style="margin:22px 0;"><a href="${escapeHtml(ctaUrl)}" style="display:inline-block;background:#D94A4A;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:8px;">${escapeHtml(ctaLabel)}</a></p>` : ''}
+      ${ctaUrl ? `<p style="margin:12px 0 0;font-size:12px;color:#63736a;word-break:break-all;">Or open this link: ${escapeHtml(ctaUrl)}</p>` : ''}
+      ${footerNote ? `<hr style="border:0;border-top:1px solid #e5e8e2;margin:22px 0 14px;"><p style="margin:0;font-size:12px;color:#63736a;">${escapeHtml(footerNote)}</p>` : ''}
+    </div>
+  </div>
+</body></html>`;
+  return { text: textParts.join('\n'), html };
+}
+
+async function deliver(to, subject, text, html) {
+  if (!emailConfigured()) return false;
+  if (localMail()) {
+    const fs = require('node:fs/promises');
+    const path = require('node:path');
+    const directory = path.join(__dirname, '../private-mail');
+    await fs.mkdir(directory, { recursive: true });
+    await fs.writeFile(
+      path.join(directory, `${require('node:crypto').randomUUID()}.json`),
+      JSON.stringify({ to, subject, text, ...(html ? { html } : {}), sentAt: new Date().toISOString() }, null, 2),
+      { mode: 0o600, flag: 'wx' }
+    );
+    return true;
+  }
+  const info = await transport().sendMail({
+    from: fromAddress(),
+    to,
+    subject,
+    text,
+    ...(html ? { html } : {})
+  });
+  if (info && Array.isArray(info.rejected) && info.rejected.length > 0 && (!Array.isArray(info.accepted) || !info.accepted.length)) {
+    throw new Error('Mail server rejected recipient.');
+  }
+  return true;
+}
+
+async function email(to, subject, text, html) {
+  let status, error;
+  try {
+    const sent = await deliver(to, subject, text, html);
+    status = !sent ? 'Not Configured' : localMail() ? 'Local Outbox' : 'Email Accepted by Provider';
+    return sent;
+  } catch (err) {
+    status = 'Delivery Failed'; error = 'Email delivery failed. Check server configuration.';
+    throw new Error(error);
+  } finally {
+    // Never persist message bodies, reset links, SMTP errors, or credentials.
+    if (require('mongoose').connection.readyState === 1) {
+      try { await require('../models/email-event').create({ recipient:to, status, error }); }
+      catch { console.error('Email status recording unavailable.'); }
+    }
+  }
+}
+
+async function verifyEmailConfig() {
+  if (localMail()) return { configured: true, mode: 'local-outbox', verified: true };
+  if (!emailConfigured()) return { configured: false, mode: 'none', verified: false };
+  try {
+    await transport().verify();
+    return { configured: true, mode: 'smtp', verified: true };
+  } catch (err) {
+    return { configured: true, mode: 'smtp', verified: false, error: 'SMTP connection failed. Check server configuration.' };
+  }
+}
+
+async function sendTemplated(to, subject, templateInput) {
+  if (!to || !emailConfigured()) return false;
+  const { text, html } = renderEmailTemplate(templateInput);
+  return email(to, subject, text, html);
+}
+
+const nameOf = user => user?.displayName || user?.username || 'Traveler';
+
+async function sendWelcomeEmail(user) {
+  return sendTemplated(user?.email, 'Welcome to NobiVilla', {
+    heading: `Welcome, ${nameOf(user)}!`,
+    bodyLines: [
+      'Your NobiVilla account is active and ready to explore curated villas, retreats, and unique stays.',
+      'You can manage your profile, saved wishlist, and upcoming trips anytime from your dashboard.'
+    ],
+    ctaLabel: 'Explore NobiVilla',
+    ctaUrl: `${config.baseUrl}/listings`
+  });
+}
+
+async function sendVerificationEmail(user, verifyUrl) {
+  return sendTemplated(user?.email, 'Verify your NobiVilla email', {
+    heading: 'Verify your email address',
+    bodyLines: [
+      `Hello ${nameOf(user)},`,
+      'Confirm your email address using the single-use verification link below. This link expires in 24 hours.'
+    ],
+    ctaLabel: 'Verify Email',
+    ctaUrl: verifyUrl,
+    footerNote: 'If you did not create a NobiVilla account, you can safely ignore this message.'
+  });
+}
+
+async function sendForgotPasswordEmail(user, resetUrl) {
+  return sendTemplated(user?.email, 'Reset your NobiVilla password', {
+    heading: 'Password reset request',
+    bodyLines: [
+      `Hello ${nameOf(user)},`,
+      'Use the single-use link below within 15 minutes to choose a new password.'
+    ],
+    ctaLabel: 'Reset Password',
+    ctaUrl: resetUrl,
+    footerNote: 'If you did not request a password reset, ignore this message; your current password remains unchanged.'
+  });
+}
+
+async function sendPasswordResetConfirmationEmail(user) {
+  return sendTemplated(user?.email, 'Your NobiVilla password was updated', {
+    heading: 'Password updated successfully',
+    bodyLines: [
+      `Hello ${nameOf(user)},`,
+      'Your NobiVilla password was changed and all previous login sessions have been signed out for your security.'
+    ],
+    ctaLabel: 'Sign In',
+    ctaUrl: `${config.baseUrl}${require('./password-policy').loginPath(user || {})}`,
+    footerNote: 'If you did not authorize this change, contact the platform administrator immediately.'
+  });
+}
+
+async function sendBookingRequestConfirmationEmail(user, booking) {
+  const ref = booking?.reference || booking?.id || '';
+  return sendTemplated(user?.email, `Booking request submitted (${ref})`, {
+    heading: 'Your booking request was submitted',
+    bodyLines: [
+      `Hello ${nameOf(user)},`,
+      `We received your demo booking request ${ref} for ${booking?.title || 'your stay'}.`,
+      'Our team will verify availability and notify you once confirmed. No real payment was collected.'
+    ],
+    ctaLabel: 'View Booking Request',
+    ctaUrl: `${config.baseUrl}/bookings/${booking?.id || ''}`
+  });
+}
+
+async function sendBookingApprovalEmail(user, booking) {
+  const ref = booking?.reference || booking?.id || '';
+  return sendTemplated(user?.email, `NobiVilla demo booking confirmation (${ref})`, {
+    heading: 'Demo booking confirmed',
+    bodyLines: [
+      `Hello ${nameOf(user)},`,
+      `Demo booking ${ref} for ${booking?.title || 'your stay'} has been approved and confirmed.`,
+      'No real payment was collected. View details and your printable receipt in your NobiVilla account.'
+    ],
+    ctaLabel: 'View Booking Receipt',
+    ctaUrl: `${config.baseUrl}/bookings/${booking?.id || ''}`
+  });
+}
+
+async function sendBookingRejectionEmail(user, booking, reason) {
+  const ref = booking?.reference || booking?.id || '';
+  return sendTemplated(user?.email, `Booking request update (${ref})`, {
+    heading: 'Booking request could not be approved',
+    bodyLines: [
+      `Hello ${nameOf(user)},`,
+      `Your booking request ${ref} for ${booking?.title || 'your stay'} was declined.`,
+      reason ? `Reason: ${reason}` : ''
+    ],
+    ctaLabel: 'View Details',
+    ctaUrl: `${config.baseUrl}/bookings/${booking?.id || ''}`
+  });
+}
+
+async function sendBookingCancellationEmail(user, booking, reason) {
+  const ref = booking?.reference || booking?.id || '';
+  return sendTemplated(user?.email, `Booking cancelled (${ref})`, {
+    heading: 'Booking cancelled',
+    bodyLines: [
+      `Hello ${nameOf(user)},`,
+      `Booking ${ref} for ${booking?.title || 'your stay'} has been cancelled.`,
+      reason ? `Reason: ${reason}` : '',
+      'No real refund is due because demonstration checkout collects no money.'
+    ],
+    ctaLabel: 'View Booking',
+    ctaUrl: `${config.baseUrl}/bookings/${booking?.id || ''}`
+  });
+}
+
+async function sendHostApplicationSubmissionEmail(user, application) {
+  return sendTemplated(user?.email, 'NobiVilla host application received', {
+    heading: 'Host application submitted',
+    bodyLines: [
+      `Hello ${nameOf(user)},`,
+      `Your host application (Reference: ${application?.reference || ''}) has been received and is awaiting review by the platform owner.`,
+      'You can track your status and upload verification documents from the Become a Host page.'
+    ],
+    ctaLabel: 'Check Application Status',
+    ctaUrl: `${config.baseUrl}/become-host`
+  });
+}
+
+async function sendHostApplicationApprovalEmail(user, application, reason) {
+  return sendTemplated(user?.email, 'Your NobiVilla host application was approved', {
+    heading: 'Welcome as a NobiVilla Host!',
+    bodyLines: [
+      `Hello ${nameOf(user)},`,
+      `Your host application (${application?.reference || ''}) has been approved by the platform owner.`,
+      reason ? `Reviewer note: ${reason}` : '',
+      'You can now sign in to the Host Portal and submit properties for review.'
+    ],
+    ctaLabel: 'Open Host Dashboard',
+    ctaUrl: `${config.baseUrl}/host/dashboard`
+  });
+}
+
+async function sendHostApplicationRejectionEmail(user, application, reason) {
+  return sendTemplated(user?.email, 'Update on your NobiVilla host application', {
+    heading: 'Host application decision',
+    bodyLines: [
+      `Hello ${nameOf(user)},`,
+      `Your host application (${application?.reference || ''}) was not approved at this time.`,
+      reason ? `Reason: ${reason}` : ''
+    ],
+    ctaLabel: 'View Application',
+    ctaUrl: `${config.baseUrl}/become-host`
+  });
+}
+
+async function sendPropertyApprovalEmail(owner, listing, reason) {
+  return sendTemplated(owner?.email, `Property approved: ${listing?.title || ''}`, {
+    heading: 'Your property is now published!',
+    bodyLines: [
+      `Hello ${nameOf(owner)},`,
+      `Your property "${listing?.title || ''}" has been approved and is now live on NobiVilla.`,
+      reason ? `Note: ${reason}` : ''
+    ],
+    ctaLabel: 'View Property',
+    ctaUrl: `${config.baseUrl}/listings/${listing?.id || ''}`
+  });
+}
+
+async function sendPropertyRejectionEmail(owner, listing, reason) {
+  return sendTemplated(owner?.email, `Property review update: ${listing?.title || ''}`, {
+    heading: 'Property not published',
+    bodyLines: [
+      `Hello ${nameOf(owner)},`,
+      `Your property "${listing?.title || ''}" was declined during review.`,
+      reason ? `Reason: ${reason}` : ''
+    ],
+    ctaLabel: 'Manage Properties',
+    ctaUrl: `${config.baseUrl}/host/dashboard`
+  });
+}
+
+async function sendAdministratorInvitationEmail(adminUser, loginUrl = `${config.baseUrl}/admin/login`) {
+  return sendTemplated(adminUser?.email, 'NobiVilla Administrator Account Invitation', {
+    heading: 'Administrator access granted',
+    bodyLines: [
+      `Hello ${nameOf(adminUser)},`,
+      `An administrator account (${adminUser?.username || ''}) has been created for you on NobiVilla.`,
+      'Sign in using your temporary password provided by the platform owner. You will be asked to choose a new password upon first login.'
+    ],
+    ctaLabel: 'Open Administrator Portal',
+    ctaUrl: loginUrl
+  });
+}
+
+module.exports = {
+  notify,
+  email,
+  emailConfigured,
+  localMail,
+  verifyEmailConfig,
+  renderEmailTemplate,
+  sendWelcomeEmail,
+  sendVerificationEmail,
+  sendForgotPasswordEmail,
+  sendPasswordResetConfirmationEmail,
+  sendBookingRequestConfirmationEmail,
+  sendBookingApprovalEmail,
+  sendBookingRejectionEmail,
+  sendBookingCancellationEmail,
+  sendHostApplicationSubmissionEmail,
+  sendHostApplicationApprovalEmail,
+  sendHostApplicationRejectionEmail,
+  sendPropertyApprovalEmail,
+  sendPropertyRejectionEmail,
+  sendAdministratorInvitationEmail
+};

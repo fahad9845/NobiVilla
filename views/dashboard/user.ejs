@@ -1,0 +1,73 @@
+<% layout('/layouts/boilerplate') %>
+<section class="page-heading">
+  <p class="eyebrow">YOUR LITTLE CORNER OF NOBIVILLA</p>
+  <h1>Hello, <%= currUser.displayName || currUser.username %>.</h1>
+  <p class="muted">@<%= currUser.username %> · <%= currUser.email %><%= currUser.phone ? ' · ' + currUser.phone : '' %><% if (emailConfigured) { %> · <span class="badge"><%= currUser.emailVerified ? 'Verified email' : 'Email unverified' %></span><% } %></p>
+  <div class="actions">
+    <a class="button secondary" href="/profile">Edit profile</a>
+    <a class="button secondary" href="/profile#password">Change password</a>
+    <a class="button secondary" href="/wishlist">Saved stays (<%= currUser.wishlist.length %>)</a>
+    <a class="button secondary" href="/recent">Recently viewed</a>
+    <a class="button secondary" href="/manage-booking">Manage booking</a>
+    <% if (currUser.role === 'host' || currUser.role === 'superadmin') { %>
+      <a class="button secondary" href="/host/dashboard">Host dashboard</a>
+    <% } else { %>
+      <a class="button secondary" href="/become-host"><%= typeof application !== 'undefined' && application ? `Host application (${application.status})` : 'Apply to become a host' %></a>
+    <% } %>
+    <form method="post" action="/logout" class="inline-form">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <button type="submit" class="secondary">Logout</button>
+    </form>
+  </div>
+</section>
+
+<% if (emailConfigured && !currUser.emailVerified) { %>
+  <div class="notice">
+    <strong>Verify your email address</strong> to unlock booking submissions and host applications.
+    <form method="post" action="/resend-verification" class="inline-form">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <button type="submit" class="secondary">Resend verification email</button>
+    </form>
+  </div>
+<% } %>
+
+<section class="panel">
+  <div class="row-between">
+    <h2>Find a booking</h2>
+    <% if (typeof q !== 'undefined' && q) { %><a href="/dashboard">Clear search</a><% } %>
+  </div>
+  <form method="get" action="/dashboard" class="search-inline">
+    <label class="sr-only" for="dashboard-booking-search">Search bookings by Booking ID or stay title</label>
+    <input id="dashboard-booking-search" name="q" value="<%= typeof q !== 'undefined' ? q : '' %>" placeholder="Search by Booking ID (e.g. NV-...) or property title">
+    <button type="submit" class="secondary">Search</button>
+  </form>
+</section>
+
+<h2>Upcoming &amp; Confirmed Bookings</h2>
+<%- include('../includes/booking-list', { items: bookings.filter(b => b.status === 'confirmed') }) %>
+
+<h2>Pending Bookings</h2>
+<%- include('../includes/booking-list', { items: bookings.filter(b => ['pending', 'submitted', 'rejected'].includes(b.status)) }) %>
+
+<h2>Completed Bookings</h2>
+<%- include('../includes/booking-list', { items: bookings.filter(b => b.status === 'completed') }) %>
+
+<h2>Cancelled Bookings</h2>
+<%- include('../includes/booking-list', { items: bookings.filter(b => b.status === 'cancelled') }) %>
+
+<section class="panel">
+  <div class="row-between">
+    <h2 id="notifications">Notifications</h2>
+    <form method="post" action="/notifications/read">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <button class="secondary">Mark all read</button>
+    </form>
+  </div>
+  <% if (!notifications.length) { %><p>You’re all caught up.</p><% } %>
+  <% notifications.forEach(n => { %>
+    <p class="notification <%= n.read ? 'muted' : '' %>">
+      <a href="<%= n.href || '/dashboard' %>"><%= n.message %></a>
+      <small>· <%= date(n.createdAt) %><%= n.read ? '' : ' · New' %></small>
+    </p>
+  <% }) %>
+</section>

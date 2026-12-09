@@ -1,2 +1,11 @@
 .env
 node_modules/
+public/uploads/
+test-results/
+playwright-report/
+.cache/
+data/
+.env.*
+!.env.example
+private-backups/
+private-mail/

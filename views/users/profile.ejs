@@ -1,0 +1,37 @@
+<% layout('/layouts/boilerplate') %>
+<section class="page-heading">
+  <p class="eyebrow">YOUR ACCOUNT</p>
+  <h1>A little about you.</h1>
+  <p>@<%= currUser.username %> · <span class="badge"><%= currUser.role === 'user' ? 'Customer' : currUser.role %></span><% if (emailConfigured) { %> · <span class="badge"><%= currUser.emailVerified ? 'Email verified' : 'Email unverified' %></span><% } %></p>
+</section>
+<% if (emailConfigured && !currUser.emailVerified) { %>
+  <div class="notice">
+    <strong>Verify your email address</strong> to submit bookings or host applications.
+    <form method="post" action="/resend-verification" class="inline-form">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <button type="submit" class="secondary">Resend verification email</button>
+    </form>
+  </div>
+<% } %>
+<div class="two-columns">
+  <form class="panel" action="/profile" method="post">
+    <h2>Profile</h2>
+    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+    <label>Display name<input name="displayName" maxlength="100" value="<%= currUser.displayName || '' %>"></label>
+    <label>Email<input name="email" type="email" required value="<%= currUser.email %>"></label>
+    <label>Phone number<input name="phone" type="tel" pattern="[+0-9 ()-]{7,22}" maxlength="22" value="<%= currUser.phone || '' %>" placeholder="+91 98765 43210"></label>
+    <label>About you<textarea name="bio" maxlength="1000"><%= currUser.bio || '' %></textarea></label>
+    <button>Save profile</button>
+  </form>
+  <form id="password" class="panel" action="/profile/password" method="post">
+    <h2>Change password</h2>
+    <% if (currUser.mustChangePassword) { %><p class="notice error">You must replace your temporary password before continuing.</p><% } %>
+    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+    <label>Current password<input name="oldPassword" type="password" autocomplete="current-password" required></label>
+    <label>New password<input name="password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label>
+    <label>Confirm password<input type="password" name="confirmPassword" minlength="10" maxlength="128" autocomplete="new-password" required></label>
+    <div class="strength-meter" aria-hidden="true"><div class="strength-bar" data-strength-bar></div></div>
+    <output data-strength aria-live="polite"></output>
+    <button>Update password</button>
+  </form>
+</div>

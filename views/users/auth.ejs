@@ -1,0 +1,58 @@
+<% layout('/layouts/boilerplate') %>
+<section class="auth-wrap">
+  <div class="auth-intro">
+    <p class="eyebrow"><%= mode === 'host/login' ? 'NOBIVILLA HOST PORTAL' : 'WELCOME TO NOBIVILLA' %></p>
+    <h1><%= mode === 'signup' ? 'Your next chapter starts here.' : mode === 'host/login' ? 'Welcome back, Host.' : 'Good to have you back.' %></h1>
+    <p><%= mode === 'host/login' ? 'Sign in to manage your properties, availability, and guest reservations.' : 'Find a new favourite place. Make a few memories.' %></p>
+  </div>
+  <div class="panel">
+    <% if (query.passwordChanged === '1' || query.passwordReset === '1') { %>
+      <div class="notice success" role="status">Your password was updated. Please sign in with your new password.</div>
+    <% } %>
+    <form action="/<%= mode %>" method="post">
+      <h2><%= mode === 'signup' ? 'Create an account' : mode === 'host/login' ? 'Host Log in' : 'Log in' %></h2>
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <label><%= mode === 'signup' ? 'Username' : 'Username or email' %><input name="username" autocomplete="username" <%- mode === 'signup' ? 'minlength="3" maxlength="30" pattern="[a-zA-Z0-9_-]{3,30}"' : 'maxlength="254"' %> required></label>
+      <% if (mode === 'signup') { %>
+        <label>Full name<input name="displayName" required minlength="2" maxlength="100" autocomplete="name"></label>
+        <label>Email<input name="email" type="email" autocomplete="email" required maxlength="254"></label>
+        <label>Phone number <small>(optional)</small><input name="phone" type="tel" autocomplete="tel" pattern="[+0-9 ()-]{7,22}" maxlength="22" placeholder="+91 98765 43210"></label>
+      <% } %>
+      <label>Password<input aria-label="Password" name="password" type="password" autocomplete="<%= mode === 'signup' ? 'new-password' : 'current-password' %>" <%= mode === 'signup' ? 'minlength=10' : '' %> maxlength="128" required></label>
+      <% if (mode === 'signup') { %>
+        <label>Confirm password<input name="confirmPassword" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label>
+        <div class="strength-meter" aria-hidden="true"><div class="strength-bar" data-strength-bar></div></div>
+        <output data-strength aria-live="polite"></output>
+        <label class="check"><input type="checkbox" name="terms" value="yes" required>I agree to the <a href="/terms">Terms and Conditions</a></label>
+        <p class="caption">Use at least 10 characters. Usernames accept letters, numbers, underscores and hyphens.</p>
+      <% } %>
+      <% if (mode !== 'signup') { %>
+        <div class="row-between auth-options">
+          <label class="check"><input type="checkbox" name="remember" value="yes">Remember me</label>
+          <a href="<%= mode === 'host/login' ? '/host/forgot-password' : '/forgot-password' %>">Forgot password?</a>
+        </div>
+      <% } %>
+      <button class="full"><%= mode === 'signup' ? 'Create account' : 'Log in' %></button>
+    </form>
+    <div class="auth-links">
+      <% if (mode === 'signup') { %>
+        <p>Already have an account? <a href="/login">Log in</a></p>
+      <% } else if (mode === 'host/login') { %>
+        <p>Want to list your property? <a href="/become-host">Apply to become a host</a></p>
+      <% } else { %>
+        <p>New here? <a href="/signup">Create an account</a></p>
+      <% } %>
+      <p><a href="/">← Back to Homepage</a></p>
+    </div>
+    <% if (mode !== 'signup' && emailConfigured) { %>
+      <details class="resend-box">
+        <summary>Need a verification email?</summary>
+        <form method="post" action="/resend-verification">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <label>Registered email<input name="email" type="email" autocomplete="email" required maxlength="254"></label>
+          <button type="submit" class="secondary full">Resend verification email</button>
+        </form>
+      </details>
+    <% } %>
+  </div>
+</section>

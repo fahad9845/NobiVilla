@@ -1,0 +1,8 @@
+<% layout('/layouts/boilerplate') %><h1>My trip planner</h1><button id="print-receipt">Print itinerary</button>
+<% for(const trip of [...trips,null]){ %><details class="panel" <%= trips.length===0?'open':'' %>><summary><%= trip?.destination || 'Create trip' %></summary><form method="post">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>"><input type="hidden" name="id" value="<%= trip?.id || '' %>">
+<label>Destination<input name="destination" value="<%= trip?.destination || '' %>" required></label>
+<% for(const key of ['start','end']){ %><label><%= key %> date<input name="<%= key %>" type="date" value="<%= date(trip?.[key]) %>" required></label><% } %>
+<% for(const key of ['budget','expenses']){ %><label>Estimated <%= key %> (INR)<input name="<%= key %>" type="number" min="0" value="<%= trip?.[key] || 0 %>" required></label><% } %>
+<label>Saved properties<select multiple name="properties"><% for(const item of saved){ %><option value="<%= item.id %>" <%= trip?.properties.some(id=>String(id)===item.id)?'selected':'' %>><%= item.title %></option><% } %></select></label>
+<label>Daily itinerary and places to visit<textarea name="itinerary"><%= trip?.itinerary || '' %></textarea></label><label>Personal notes<textarea name="notes"><%= trip?.notes || '' %></textarea></label><button>Save trip</button></form></details><% } %>
