@@ -192,3 +192,161 @@ test('customer signup and booking do not require email verification and recovery
   const recovery = await agent.get('/forgot-password').expect(200);
   await agent.post('/forgot-password').send({ _csrf: csrf(recovery), email: user.email }).expect(302);
 });
+
+test('Brevo HTTPS email delivery, verification, booking confirmation details, and failure resilience', async () => {
+  const notify = require('../utils/notify');
+  const savedEnv = { ...process.env };
+  const originalFetch = global.fetch;
+  const requests = [];
+  let failSend = false;
+
+  global.fetch = async (url, opts = {}) => {
+    requests.push({ url: String(url), method: opts.method || 'GET', headers: opts.headers, body: opts.body ? JSON.parse(opts.body) : null });
+    if (String(url).endsWith('/v3/account')) {
+      return { ok: true, status: 200, json: async () => ({ email: 'sender@nobivilla.test' }) };
+    }
+    if (String(url).endsWith('/v3/smtp/email')) {
+      if (failSend) return { ok: false, status: 500, json: async () => ({ message: 'Provider error' }) };
+      return { ok: true, status: 201, json: async () => ({ messageId: '<msg-brevo-test-1>' }) };
+    }
+    return originalFetch(url, opts);
+  };
+
+  try {
+    process.env.EMAIL_PROVIDER = 'brevo';
+    process.env.BREVO_API_KEY = 'xkeysib-test-key';
+    process.env.EMAIL_FROM = 'noreply@nobivilla.test';
+    process.env.EMAIL_FROM_NAME = 'NobiVilla';
+    delete process.env.LOCAL_EMAIL_OUTBOX;
+
+    assert.equal(notify.emailConfigured(), true);
+    const verified = await notify.verifyEmailConfig();
+    assert.deepEqual(verified, { configured: true, mode: 'brevo', verified: true });
+
+    const { agent: adminAgent } = await login('nobiadmin', 'admin', 'Recovered-admin-password!');
+    const { agent: customerAgent } = await login('unverified', 'customer', 'Unverified-password!');
+    const bookingRes = await customerAgent.post(`/listings/${property.id}/book`).type('form').send({
+      _csrf: csrf(await customerAgent.get('/dashboard')),
+      checkIn: date(40),
+      checkOut: date(42),
+      guests: 2
+    }).expect(302);
+    const bookingPath = bookingRes.headers.location;
+    const bookingId = bookingPath.split('/').pop();
+
+    // Admin approves booking -> Brevo email includes Booking ID, property, customer, dates, and total
+    await adminAgent.post(`/admin/action/bookings/${bookingId}`).type('form').send({
+      _csrf: csrf(await adminAgent.get('/admin/dashboard?section=bookings')),
+      action: 'approve'
+    }).expect(302);
+
+    const mailCall = requests.find(r => r.url.endsWith('/v3/smtp/email'));
+    assert.ok(mailCall);
+    assert.equal(mailCall.headers['api-key'], 'xkeysib-test-key');
+    assert.equal(mailCall.body.sender.email, 'noreply@nobivilla.test');
+    assert.equal(mailCall.body.sender.name, 'NobiVilla');
+    assert.equal(mailCall.body.to[0].email, 'unverified@example.test');
+    const savedBooking = await Booking.findById(bookingId);
+    assert.equal(savedBooking.status, 'confirmed');
+    assert.ok(mailCall.body.textContent.includes(savedBooking.reference));
+    assert.ok(mailCall.body.textContent.includes(property.title));
+    assert.ok(mailCall.body.textContent.includes('Unverified Customer'));
+    assert.ok(mailCall.body.textContent.includes(date(40)));
+    assert.ok(mailCall.body.textContent.includes(date(42)));
+
+    // Booking still succeeds and never duplicates if Brevo fails
+    failSend = true;
+    const bookingRes2 = await customerAgent.post(`/listings/${property.id}/book`).type('form').send({
+      _csrf: csrf(await customerAgent.get('/dashboard')),
+      checkIn: date(45),
+      checkOut: date(47),
+      guests: 1
+    }).expect(302);
+    const bookingPath2 = bookingRes2.headers.location;
+    const bookingId2 = bookingPath2.split('/').pop();
+    await adminAgent.post(`/admin/action/bookings/${bookingId2}`).type('form').send({
+      _csrf: csrf(await adminAgent.get('/admin/dashboard?section=bookings')),
+      action: 'approve'
+    }).expect(302);
+    const saved2 = await Booking.findById(bookingId2);
+    assert.equal(saved2.status, 'confirmed');
+    const detailPage = await adminAgent.get('/admin/dashboard?section=bookings').expect(200);
+    assert.match(detailPage.text, /confirmation email could not be sent/);
+  } finally {
+    global.fetch = originalFetch;
+    for (const k of ['EMAIL_PROVIDER', 'BREVO_API_KEY', 'EMAIL_FROM', 'EMAIL_FROM_NAME', 'LOCAL_EMAIL_OUTBOX']) {
+      if (savedEnv[k] === undefined) delete process.env[k];
+      else process.env[k] = savedEnv[k];
+    }
+  }
+});
+
+test('mobile bottom navigation, voice button, themes, and desktop layout across viewports', { timeout: 60000 }, async t => {
+  if (process.env.BROWSER_TESTS !== 'true') {
+    t.skip('Set BROWSER_TESTS=true to run viewport checks.');
+    return;
+  }
+  const { chromium } = require('@playwright/test');
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(r => server.once('listening', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+
+    for (const width of [320, 360, 375, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`${base}/listings`);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+      assert.equal(overflow, false, `Horizontal overflow at ${width}px`);
+
+      const navInfo = await page.locator('.bottom-links').evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        const links = [...el.querySelectorAll('a')].map(a => ({
+          text: a.textContent.trim(),
+          active: a.classList.contains('active'),
+          current: a.getAttribute('aria-current')
+        }));
+        return { display: getComputedStyle(el).display, height: rect.height, links };
+      });
+      assert.equal(navInfo.display, 'grid');
+      assert.ok(navInfo.height >= 64, `Bottom nav height ${navInfo.height} < 64`);
+      assert.deepEqual(navInfo.links.map(l => l.text), ['Explore', 'Wishlist', 'Trips', 'Profile']);
+      assert.equal(navInfo.links[0].active, true);
+      assert.equal(navInfo.links[0].current, 'page');
+
+      const voiceBox = await page.locator('#nobi-voice-toggle').boundingBox();
+      const navBox = await page.locator('.bottom-links').boundingBox();
+      assert.ok(voiceBox.width >= 48 && voiceBox.width <= 52, `Mobile voice button width ${voiceBox.width}`);
+      assert.ok(voiceBox.y + voiceBox.height <= navBox.y, 'Voice button overlaps bottom nav');
+    }
+
+    // Dark theme check on mobile
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+    assert.equal(await page.locator('html').evaluate(el => el.classList.contains('dark')), true);
+
+    // Desktop viewports hide mobile bottom navigation and preserve 58px voice button
+    for (const width of [1024, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${base}/listings`);
+      assert.equal(await page.locator('.bottom-links').isVisible(), false, `Bottom nav visible at ${width}px`);
+      const voiceBox = await page.locator('#nobi-voice-toggle').boundingBox();
+      assert.equal(Math.round(voiceBox.width), 58);
+    }
+
+    // Admin login & dashboard never show mobile bottom nav
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(`${base}/admin/login`);
+    assert.equal(await page.locator('.bottom-links').count(), 0);
+
+    assert.deepEqual(errors, []);
+    await context.close();
+  } finally {
+    await browser.close();
+    await new Promise(r => server.close(r));
+  }
+});

@@ -4,7 +4,21 @@ const mail = require('../utils/notify');
 async function main() {
   const result = await mail.verifyEmailConfig();
   if (result.mode === 'local-outbox') {
-    console.log('Email mode: local outbox. No SMTP connection or external email was used.');
+    console.log('Email mode: local outbox. No external email provider was used.');
+    return;
+  }
+  if (result.mode === 'brevo') {
+    if (!result.configured) {
+      console.error('Brevo email is not configured. Missing:', (result.missing || []).join(', '));
+      process.exitCode = 1;
+      return;
+    }
+    if (!result.verified) {
+      console.error(result.error || 'Brevo verification failed.');
+      process.exitCode = 1;
+      return;
+    }
+    console.log('Brevo HTTPS API verified. No email was sent.');
     return;
   }
   if (!result.configured) {

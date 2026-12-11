@@ -176,9 +176,23 @@ mongodb://<user>:<password>@<shard-00-00>:27017,<shard-00-01>:27017,<shard-00-02
 
 In **Atlas → Network Access**, allow Render's outbound IPs (or `0.0.0.0/0` for Render's free tier dynamic IPs, protected by strong database credentials and TLS).
 
-### Email service limitations on Render Free
+### Email service on Render Free (Brevo HTTPS API)
 
-Render's free tier blocks outbound SMTP ports (`25`, `465`, `587`), so Gmail SMTP (`SMTP_HOST=smtp.gmail.com`) will time out on Render Free. For email delivery on Render Free, use an HTTPS-based email API/relay or upgrade to a paid Render instance; missing SMTP configuration does not crash the app.
+Render's free tier blocks outbound SMTP ports (`25`, `465`, `587`), so Gmail SMTP (`SMTP_HOST=smtp.gmail.com`) times out after deployment. In production on Render, use **Brevo's HTTPS transactional email API** (port `443`), while keeping Gmail SMTP for local development:
+
+1. Create a free account at [Brevo](https://www.brevo.com/) and verify your sender email address under **Senders, Domains & Dedicated IPs**.
+2. Generate an API key under **SMTP & API → API Keys**.
+3. Set these environment variables on Render:
+
+```env
+EMAIL_PROVIDER=brevo
+BREVO_API_KEY=your_brevo_api_key
+EMAIL_FROM=your_verified_sender_email
+EMAIL_FROM_NAME=NobiVilla
+FRONTEND_URL=https://nobivilla.onrender.com
+```
+
+Verify configuration locally or in a shell using `npm run email:check`. Missing email configuration never blocks bookings or crashes the server.
 
 ### Common Render deployment errors
 

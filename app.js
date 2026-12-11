@@ -47,6 +47,7 @@ function createApp(options = {}) {
   app.use(passport.initialize()); app.use(passport.session());
   app.use((req, res, next) => {
     Object.assign(res.locals, { currUser: req.user, success: req.flash('success'), error: req.flash('error'), title: 'NobiVilla · Find your next stay', csrfToken: '', config, portalFeatures: config.portals, today: today(),
+      currentPath: req.path,
       emailConfigured: require('./utils/notify').emailConfigured(),
       money: value => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(value || 0),
       date: value => value ? new Date(value).toISOString().slice(0, 10) : '', query: req.query });

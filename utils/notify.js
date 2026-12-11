@@ -38,9 +38,29 @@ function smtpReadiness() {
   return { user, pass, host, port, secure, missing, error: '' };
 }
 
+function emailProvider() {
+  const explicit = String(process.env.EMAIL_PROVIDER || '').trim().toLowerCase();
+  if (explicit === 'brevo' || explicit === 'smtp') return explicit;
+  if (process.env.NODE_ENV === 'production' && process.env.BREVO_API_KEY) return 'brevo';
+  if (process.env.BREVO_API_KEY && !process.env.SMTP_HOST && !process.env.SMTP_USER && !process.env.EMAIL) return 'brevo';
+  return 'smtp';
+}
+
+function brevoReadiness() {
+  const apiKey = process.env.BREVO_API_KEY || '';
+  const senderEmail = process.env.EMAIL_FROM || process.env.MAIL_FROM_EMAIL || process.env.SMTP_USER || process.env.EMAIL || '';
+  const senderName = (process.env.EMAIL_FROM_NAME || process.env.MAIL_FROM_NAME || 'NobiVilla').replace(/["\r\n]/g, '').trim() || 'NobiVilla';
+  const missing = [];
+  if (!apiKey) missing.push('BREVO_API_KEY');
+  if (!senderEmail) missing.push('EMAIL_FROM');
+  return { apiKey, senderEmail, senderName, missing, error: '' };
+}
+
 function emailConfigured() {
+  if (localMail()) return true;
+  if (emailProvider() === 'brevo') return !brevoReadiness().missing.length;
   const settings = smtpReadiness();
-  return localMail() || (!settings.missing.length && !settings.error);
+  return !settings.missing.length && !settings.error;
 }
 
 function smtpOptions() {
@@ -71,7 +91,7 @@ function transport() {
 
 function fromAddress() {
   const address = process.env.MAIL_FROM_EMAIL || process.env.EMAIL_FROM || process.env.SMTP_USER || process.env.EMAIL;
-  const name = (process.env.MAIL_FROM_NAME || 'NobiVilla').replace(/["\r\n]/g, '').trim();
+  const name = (process.env.EMAIL_FROM_NAME || process.env.MAIL_FROM_NAME || 'NobiVilla').replace(/["\r\n]/g, '').trim();
   if (!address) return undefined;
   if ((process.env.MAIL_FROM_EMAIL || process.env.EMAIL_FROM) && name) return `"${name}" <${address}>`;
   return address;
@@ -109,6 +129,31 @@ function renderEmailTemplate({ heading, bodyLines = [], ctaLabel, ctaUrl, footer
   return { text: textParts.join('\n'), html };
 }
 
+async function deliverViaBrevo(to, subject, text, html) {
+  const { apiKey, senderEmail, senderName, missing } = brevoReadiness();
+  if (missing.length) throw new Error('Brevo configuration is incomplete.');
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'api-key': apiKey,
+      'content-type': 'application/json',
+      accept: 'application/json'
+    },
+    body: JSON.stringify({
+      sender: { name: senderName, email: senderEmail },
+      to: [{ email: to }],
+      subject,
+      textContent: text,
+      ...(html ? { htmlContent: html } : {})
+    }),
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!response.ok) throw new Error(`Brevo API rejected request (${response.status}).`);
+  const payload = await response.json().catch(() => ({}));
+  if (!payload?.messageId) throw new Error('Brevo API did not return a messageId.');
+  return true;
+}
+
 async function deliver(to, subject, text, html) {
   if (!emailConfigured()) return false;
   if (localMail()) {
@@ -122,6 +167,9 @@ async function deliver(to, subject, text, html) {
       { mode: 0o600, flag: 'wx' }
     );
     return true;
+  }
+  if (emailProvider() === 'brevo') {
+    return deliverViaBrevo(to, subject, text, html);
   }
   const info = await transport().sendMail({
     from: fromAddress(),
@@ -156,6 +204,29 @@ async function email(to, subject, text, html) {
 
 async function verifyEmailConfig() {
   if (localMail()) return { configured: true, mode: 'local-outbox', verified: true };
+  if (emailProvider() === 'brevo') {
+    const settings = brevoReadiness();
+    if (settings.missing.length) {
+      return { configured: false, mode: 'brevo', verified: false, missing: settings.missing };
+    }
+    try {
+      const response = await fetch('https://api.brevo.com/v3/account', {
+        headers: { 'api-key': settings.apiKey, accept: 'application/json' },
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!response.ok) {
+        return {
+          configured: true,
+          mode: 'brevo',
+          verified: false,
+          error: response.status === 401 ? 'Brevo API key was rejected.' : `Brevo verification failed (${response.status}).`
+        };
+      }
+      return { configured: true, mode: 'brevo', verified: true };
+    } catch {
+      return { configured: true, mode: 'brevo', verified: false, error: 'Brevo API could not be reached. Check network access.' };
+    }
+  }
   const settings = smtpReadiness();
   if (settings.missing.length || settings.error) {
     return {
@@ -258,14 +329,20 @@ async function sendBookingRequestConfirmationEmail(user, booking) {
   });
 }
 
+const formatDate = value => (value ? new Date(value).toISOString().slice(0, 10) : 'Not recorded');
+const formatMoney = value => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(value || 0);
+
 async function sendBookingApprovalEmail(user, booking) {
-  const ref = booking?.reference || booking?.id || '';
-  return sendTemplated(user?.email, `NobiVilla demo booking confirmation (${ref})`, {
-    heading: 'Demo booking confirmed',
+  const ref = booking?.reference || booking?.bookingId || booking?.id || '';
+  const total = booking?.pricing?.total ?? booking?.totalAmount ?? 0;
+  return sendTemplated(user?.email, `NobiVilla booking confirmation (${ref})`, {
+    heading: 'Booking confirmed',
     bodyLines: [
       `Hello ${nameOf(user)},`,
-      `Demo booking ${ref} for ${booking?.title || 'your stay'} has been approved and confirmed.`,
-      'No real payment was collected. View details and your printable receipt in your NobiVilla account.'
+      `Your booking ${ref} for ${booking?.title || 'your stay'}${booking?.location ? ` (${booking.location})` : ''} is confirmed.`,
+      `Dates: ${formatDate(booking?.checkIn)} to ${formatDate(booking?.checkOut)}${booking?.guests ? ` · ${booking.guests} guests` : ''}.`,
+      `Total: ${formatMoney(total)} (simulated checkout — no real payment was collected).`,
+      'View details and your printable receipt in your NobiVilla account.'
     ],
     ctaLabel: 'View Booking Receipt',
     ctaUrl: `${config.baseUrl}/bookings/${booking?.id || ''}`
