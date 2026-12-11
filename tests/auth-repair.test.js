@@ -320,8 +320,11 @@ test('mobile bottom navigation, voice button, themes, and desktop layout across 
 
       const voiceBox = await page.locator('#nobi-voice-toggle').boundingBox();
       const navBox = await page.locator('.bottom-links').boundingBox();
-      assert.ok(voiceBox.width >= 48 && voiceBox.width <= 52, `Mobile voice button width ${voiceBox.width}`);
-      assert.ok(voiceBox.y + voiceBox.height <= navBox.y, 'Voice button overlaps bottom nav');
+      assert.equal(Math.round(voiceBox.width), 48, `Mobile voice button width ${voiceBox.width}`);
+      assert.equal(Math.round(voiceBox.height), 48, `Mobile voice button height ${voiceBox.height}`);
+      assert.ok(navBox.y - (voiceBox.y + voiceBox.height) >= 16, `Gap above bottom nav ${navBox.y - (voiceBox.y + voiceBox.height)} < 16`);
+      const svgCheck = await page.locator('.bottom-links svg').evaluateAll(els => els.map(s => ({ w: s.getBoundingClientRect().width, fill: getComputedStyle(s).fill })));
+      assert.ok(svgCheck.every(s => s.w >= 21 && s.w <= 24 && s.fill === 'none'));
     }
 
     // Dark theme check on mobile

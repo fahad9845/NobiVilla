@@ -76,13 +76,13 @@ button[data-loading="true"]::after{content:"";display:inline-block;width:12px;he
   .flash-stack{margin:8px 0}
   .flash-notice{width:100%}
   #toast{bottom:calc(82px + env(safe-area-inset-bottom,0px));width:calc(100% - 28px);max-width:none}
-  .bottom-links{position:fixed;bottom:0;left:0;right:0;z-index:30;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:center;gap:4px;min-height:68px;padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px));background:var(--surface);border-top:1px solid var(--line);box-shadow:0 -4px 18px rgba(18,55,42,.08)}
+  .bottom-links{position:fixed;bottom:0;left:0;right:0;z-index:30;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:center;gap:4px;min-height:66px;padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px));background:var(--surface);border-top:1px solid var(--line);box-shadow:0 -4px 18px rgba(18,55,42,.08)}
   body:has(.admin-sidebar) .bottom-links{display:none}
-  .bottom-links a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:48px;padding:4px 2px;border-radius:12px;text-decoration:none;font-size:11px;font-weight:600;color:var(--muted);transition:background-color .15s,color .15s}
-  .bottom-links .nav-ico{display:inline-flex;align-items:center;justify-content:center;width:42px;height:28px;border-radius:999px;transition:background-color .15s,color .15s}
-  .bottom-links svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}
-  .bottom-links a.active{color:var(--primary)}
-  .bottom-links a.active .nav-ico{background:var(--soft);color:var(--accent)}
+  .bottom-links a,.bottom-links a:hover,.bottom-links a:focus,.bottom-links a:visited{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:48px;padding:4px 2px;border-radius:12px;text-decoration:none;font-size:11px;font-weight:600;line-height:1.1;color:var(--muted);transition:background-color .15s,color .15s}
+  .bottom-links .nav-ico{display:inline-flex;align-items:center;justify-content:center;width:44px;height:28px;border-radius:999px;transition:background-color .15s,color .15s}
+  .bottom-links svg{display:block;width:22px;height:22px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .bottom-links a.active,.bottom-links a.active:hover,.bottom-links a.active:visited{color:var(--primary)}
+  .bottom-links a.active .nav-ico{background:var(--soft);color:var(--primary)}
   .bottom-links a:hover{color:var(--ink)}
   .dark .bottom-links{background:var(--surface);box-shadow:0 -4px 18px rgba(0,0,0,.35)}
 }
