@@ -118,5 +118,9 @@ async function start() {
   process.on('SIGTERM', close); process.on('SIGINT', close);
   return server;
 }
-if (require.main === module) start().catch(() => { console.error('Startup failed. Check MongoDB connectivity and environment configuration.'); process.exitCode = 1; });
+if (require.main === module) start().catch(err => {
+  const detail = String(err?.message || err || '').replace(/mongodb(?:\+srv)?:\/\/\S+/gi, '[database]');
+  console.error('Startup failed:', detail || 'Check MongoDB connectivity and environment configuration.');
+  process.exitCode = 1;
+});
 module.exports = { createApp, start };

@@ -147,3 +147,42 @@ Validation: `npm test`, `npm run check`, and `node --test tests/voice-live.test.
 Additional checks: `npm run voice:check` checks model metadata without generating content or printing secrets. `npm run test:voice-browser` runs Chromium with a generated MediaStream through the actual AudioWorklet and local WebSocket proxy; Google responses and permission errors are simulated. It verifies follow-ups, interruption events, audio capture, mute/end cleanup, quota handling and mobile light/dark layouts. This is not a substitute for a physical microphone / real Gemini audio acceptance test.
 
 An opt-in provider smoke test is available with `node scripts/test-live-connection.js`. It sends two short synthetic text turns and checks for native audio output; it consumes the configured Google project's quota. Ensure the project is on the free billing tier first. During implementation this passed with the configured key (two completed turns, 67,200 bytes of native audio). Physical-microphone acoustics and spoken multilingual quality still require manual device testing.
+
+## Render deployment
+
+- **Node.js version:** `>= 20.18.0` (`engines.node` in `package.json`)
+- **Build command:** `npm ci && npm run build`
+- **Start command:** `npm start`
+- **Health check path:** `/health` (returns HTTP `200` `{"status":"ok"}` when MongoDB is connected)
+
+### Required Render environment variables
+
+- `NODE_ENV=production`
+- `MONGODB_URI` — explicit-host `mongodb://` Atlas connection string (see format below; do **not** use `mongodb+srv://` in production with `mongodb` driver `6.x` due to `GHSA-qmhq-mh7j-xr7c`)
+- `SESSION_SECRET` — random string of at least 32 characters
+- `APP_URL` (or `FRONTEND_URL`) — canonical HTTPS origin (e.g., `https://your-service.onrender.com`; falls back to `RENDER_EXTERNAL_URL` if unset)
+- `TRUST_PROXY_HOPS=1`
+- `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` — for durable property image uploads
+- `GEMINI_API_KEY` — server-side key for Nobi Voice
+- `ENABLE_ADMIN_PORTAL=true`
+
+### MongoDB connection string & Atlas network access
+
+Because `mongodb` `6.22.0` has no upstream patch for `GHSA-qmhq-mh7j-xr7c`, production rejects `mongodb+srv://` URIs. In MongoDB Atlas, open **Database → Connect → Drivers → Node.js** and select an older driver version (or copy the standard connection string) to get the explicit-host format:
+
+```text
+mongodb://<user>:<password>@<shard-00-00>:27017,<shard-00-01>:27017,<shard-00-02>:27017/<dbName>?ssl=true&replicaSet=<replicaSetName>&authSource=admin&retryWrites=true&w=majority
+```
+
+In **Atlas → Network Access**, allow Render's outbound IPs (or `0.0.0.0/0` for Render's free tier dynamic IPs, protected by strong database credentials and TLS).
+
+### Email service limitations on Render Free
+
+Render's free tier blocks outbound SMTP ports (`25`, `465`, `587`), so Gmail SMTP (`SMTP_HOST=smtp.gmail.com`) will time out on Render Free. For email delivery on Render Free, use an HTTPS-based email API/relay or upgrade to a paid Render instance; missing SMTP configuration does not crash the app.
+
+### Common Render deployment errors
+
+- **`Production requires a standard explicit-host mongodb:// URI`**: Replace `mongodb+srv://` in `MONGODB_URI` with the explicit-host `mongodb://` replica-set URI from Atlas.
+- **`Rotate development credentials before production startup`**: Remove or rotate any account with `developmentCredential: true` before starting in `NODE_ENV=production`.
+- **`Set SESSION_SECRET to at least 32 random characters`**: Set `SESSION_SECRET` in Render's Environment tab.
+- **`APP_URL must be an HTTP(S) origin, using HTTPS in production`**: Set `APP_URL` / `FRONTEND_URL` to your `https://...onrender.com` URL.
