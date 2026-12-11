@@ -30,9 +30,6 @@
   let restartTimer = null;
   let noSpeechCount = 0;
   let lastMode = 'live';
-  let meterStream = null;
-  let meterCtx = null;
-  let meterFrame = null;
 
   // Ensure previously saved Kannada ('kn-IN') or unsupported values fall back to English.
   try {
@@ -109,7 +106,6 @@
       micMute.setAttribute('aria-pressed', String(browserMuted));
       if (browserMuted) {
         pauseRecognition();
-        stopMeter();
         setState('muted', 'Microphone Muted');
       } else {
         setState('listening', 'Listening');
@@ -246,7 +242,6 @@
       return;
     }
     pauseRecognition();
-    stopMeter();
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = language.value;
@@ -283,7 +278,6 @@
     if (processing) return;
     processing = true;
     pauseRecognition();
-    stopMeter();
     clearInterim();
     addMessage('user', clean);
     history.push({ role: 'user', content: clean });
@@ -329,44 +323,6 @@
     }
   }
 
-  async function startMeter() {
-    if (meterStream || !navigator.mediaDevices?.getUserMedia) return;
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) return;
-    try {
-      meterStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      meterCtx = new AudioContextClass();
-      if (meterCtx.state === 'suspended') await meterCtx.resume();
-      const source = meterCtx.createMediaStreamSource(meterStream);
-      const analyser = meterCtx.createAnalyser();
-      analyser.fftSize = 256;
-      source.connect(analyser);
-      const values = new Uint8Array(256);
-      const tick = () => {
-        if (!meterStream || !recognizing || browserMuted) { setWave(0); return; }
-        analyser.getByteTimeDomainData(values);
-        const rms = Math.sqrt(values.reduce((sum, v) => sum + ((v - 128) / 128) ** 2, 0) / values.length);
-        setWave(Math.min(1, rms * 5));
-        meterFrame = requestAnimationFrame(tick);
-      };
-      tick();
-    } catch {
-      /* Fallback gracefully if secondary meter stream is unavailable; SpeechRecognition still runs. */
-    }
-  }
-
-  function stopMeter() {
-    cancelAnimationFrame(meterFrame);
-    meterFrame = null;
-    if (meterStream) {
-      meterStream.getTracks().forEach(t => t.stop());
-      meterStream = null;
-    }
-    if (meterCtx && meterCtx.state !== 'closed') void meterCtx.close();
-    meterCtx = null;
-    setWave(0);
-  }
-
   function pauseRecognition() {
     clearTimeout(restartTimer);
     if (recognition) {
@@ -388,7 +344,6 @@
     browserMuted = false;
     noSpeechCount = 0;
     pauseRecognition();
-    stopMeter();
     clearInterim();
     setConversationControls(false);
     mic.setAttribute('aria-pressed', 'false');
@@ -418,7 +373,6 @@
       mic.setAttribute('aria-pressed', 'true');
       mic.querySelector('span').textContent = 'Listening';
       setState('listening', 'Listening');
-      void startMeter();
     };
 
     rec.onresult = event => {
@@ -443,11 +397,12 @@
       if (recognition !== rec) return;
       recognizing = false;
       clearInterim();
-      stopMeter();
       if (event.error === 'no-speech') {
         noSpeechCount += 1;
         if (noSpeechCount < 3 && browserLoopActive && !browserMuted) {
+          recognition = null;
           setState('listening', 'No speech detected — listening...');
+          resumeBrowserListening();
           return;
         }
         stopBrowserConversation(false);
@@ -471,7 +426,6 @@
       if (recognition !== rec) return;
       recognizing = false;
       recognition = null;
-      stopMeter();
       if (browserLoopActive && !browserMuted && !processing && !speaking) {
         resumeBrowserListening();
       }

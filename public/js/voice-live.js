@@ -1,6 +1,6 @@
 /* Live audio controller. The browser speech implementation remains the fallback. */
 window.NobiLive = class {
-  constructor(ui) { this.ui = ui; this.sources = new Set(); this.epoch = 0; this.active = false; this.muted = false; this.speakerMuted = false; }
+  constructor(ui) { this.ui = ui; this.sources = new Set(); this.epoch = 0; this.active = false; this.muted = false; this.speakerMuted = false; this.outputActive = false; }
   state(state, label) {
     this.ui.state(state, label || ({
       connecting: 'Connecting...',
@@ -51,7 +51,7 @@ window.NobiLive = class {
       this.silence = this.context.createGain(); this.silence.gain.value = 0;
       this.input.connect(this.inputMeter).connect(this.capture).connect(this.silence).connect(this.context.destination);
       this.capture.port.onmessage = ({ data }) => {
-        if (this.ready && !this.muted && this.ws?.readyState === WebSocket.OPEN) {
+        if (this.ready && !this.muted && !this.outputActive && this.ws?.readyState === WebSocket.OPEN) {
           if (this.ws.bufferedAmount > 128000) return this.fail('Your connection is too slow for live audio.');
           this.ws.send(data);
         }
@@ -109,12 +109,20 @@ window.NobiLive = class {
     const pcm = this.context.createBuffer(1, raw.length / 2, rate), samples = pcm.getChannelData(0);
     for (let i = 0; i < samples.length; i++) samples[i] = view.getInt16(i * 2, true) / 32768;
     const source = this.context.createBufferSource(); source.buffer = pcm; source.connect(this.gain);
+    this.outputActive = true;
     this.next = Math.max(this.context.currentTime, this.next || 0);
     if (this.next - this.context.currentTime > 20) return this.fail('Audio playback fell behind. Please restart.');
     source.start(this.next); this.next += pcm.duration; this.sources.add(source); this.state('speaking');
-    source.onended = () => { source.disconnect(); this.sources.delete(source); if (this.active && !this.sources.size) this.state(this.muted ? 'muted' : 'listening'); };
+    source.onended = () => {
+      source.disconnect();
+      this.sources.delete(source);
+      if (!this.sources.size) {
+        this.outputActive = false;
+        if (this.active) this.state(this.muted ? 'muted' : 'listening');
+      }
+    };
   }
-  flush() { for (const source of this.sources) { source.onended = null; try { source.stop(); } catch {} source.disconnect(); } this.sources.clear(); this.next = 0; }
+  flush() { for (const source of this.sources) { source.onended = null; try { source.stop(); } catch {} source.disconnect(); } this.sources.clear(); this.outputActive = false; this.next = 0; }
   text(text) { if (!this.ready) return false; this.flush(); this.ui.message('user', text); this.userLine = null; this.ws.send(JSON.stringify({ type: 'text', text })); this.state('thinking'); return true; }
   mute() { this.muted = !this.muted; this.stream?.getAudioTracks().forEach(track => { track.enabled = !this.muted; }); if (this.muted && this.ready) this.ws.send(JSON.stringify({ type: 'mute' })); return this.muted; }
   speaker(value) { this.speakerMuted = value; if (this.gain) this.gain.gain.value = value ? 0 : 1; if (value) this.flush(); }

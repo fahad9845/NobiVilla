@@ -6,11 +6,21 @@ const User = require('../models/user');
 const config = require('../config');
 const { listingSchema, validate } = require('../schema');
 const { dates } = require('../utils/pricing');
-const { saveImages } = require('../utils/uploads');
+const { saveImages, deleteImages } = require('../utils/uploads');
 const { notify } = require('../utils/notify');
 const ErrorResponse = require('../utils/ExpressError');
 const publicStatus = { status: 'approved' };
 exports.publicStatus = publicStatus;
+function listingForm(req, res, listing, status = 200, error) {
+  const base = listing && typeof listing.toObject === 'function' ? listing.toObject() : listing || {};
+  const submitted = req.body?.listing || {};
+  if (error) res.locals.error = [error.message];
+  return res.status(status).render('listings/form', {
+    listing: { ...base, ...submitted },
+    formAction: req.path.startsWith('/admin/') ? (listing ? `/admin/villas/${listing.id}` : '/admin/villas/new') : (listing ? `/listings/${listing.id}?_method=PUT` : '/listings'),
+    title: listing ? 'Edit villa · NobiVilla' : 'Add villa · NobiVilla'
+  });
+}
 exports.index = async (req, res) => {
   const q = {...req.query};
   if (typeof q.q === 'string') {
@@ -61,7 +71,7 @@ exports.rendernewForm = (req, res) => res.render('listings/form', {
 });
 exports.renderEditForm = (req, res) => res.render('listings/form', {
   listing: req.listing,
-  formAction: req.path.startsWith('/admin/') ? `/admin/villas/${req.listing.id}` : `/listings/${req.listing.id}`,
+  formAction: req.path.startsWith('/admin/') ? `/admin/villas/${req.listing.id}` : `/listings/${req.listing.id}?_method=PUT`,
   title: 'Edit villa · NobiVilla'
 });
 exports.showListing = async (req, res) => {
@@ -82,38 +92,82 @@ exports.showListing = async (req, res) => {
   res.render('listings/show', { listing, unavailable, eligible: eligible.filter(b => !reviewed.some(id => id.equals(b._id))), bookingForm, reviewForm, title: `${listing.title} · NobiVilla` });
 };
 exports.createListing = async (req, res) => {
-  const data = validate(listingSchema, req.body.listing);
-  const images = await saveImages(req.files);
-  const coverIndex = Number(req.body.coverImage);
-  if (Number.isInteger(coverIndex) && coverIndex >= 0 && coverIndex < images.length) {
-    images.unshift(...images.splice(coverIndex, 1));
+  let images = [];
+  try {
+    const data = validate(listingSchema, req.body.listing);
+    images = await saveImages(req.files);
+    const coverIndex = Number(req.body.coverImage);
+    if (Number.isInteger(coverIndex) && coverIndex >= 0 && coverIndex < images.length) {
+      images.unshift(...images.splice(coverIndex, 1));
+    }
+    let listing;
+    try {
+      listing = await Listing.create({ ...data, images, ...(images.length ? { image: images[0] } : {}), owner: req.user._id, catalogVersion:2, approvedBy:req.user._id, status: req.body.intent === 'draft' ? 'draft' : 'approved' });
+    } catch (error) {
+      await deleteImages(images);
+      throw error;
+    }
+    await notify(req.user._id, 'Villa created.', `/listings/${listing.id}`);
+    req.flash('success', listing.status==='approved'?'Villa published.':'Draft saved.');
+    res.redirect(req.path.startsWith('/admin/') ? '/admin/dashboard?section=properties' : `/listings/${listing.id}`);
+  } catch (error) {
+    const status = error instanceof ErrorResponse ? error.statusCode : 500;
+    const message = status >= 500 ? 'Villa could not be saved. Please review the details and try again.' : error.message;
+    return listingForm(req, res, null, status, new Error(message));
   }
-  const listing = await Listing.create({ ...data, images, ...(images.length ? { image: images[0] } : {}), owner: req.user._id, catalogVersion:2, approvedBy:req.user._id, status: req.body.intent === 'draft' ? 'draft' : 'approved' });
-  await notify(req.user._id, 'Villa created.', `/listings/${listing.id}`);
-  req.flash('success', listing.status==='approved'?'Villa published.':'Draft saved.');
-  res.redirect(req.path.startsWith('/admin/') ? '/admin/dashboard?section=properties' : `/listings/${listing.id}`);
 };
 exports.updateListing = async (req, res) => {
-  const data = validate(listingSchema, req.body.listing), images = await saveImages(req.files);
-  const coverIndex = Number(req.body.coverImage);
-  if (Number.isInteger(coverIndex) && coverIndex >= 0 && coverIndex < images.length) {
-    images.unshift(...images.splice(coverIndex, 1));
+  let images = [];
+  let removedImages = [];
+  try {
+    const data = validate(listingSchema, req.body.listing);
+    images = await saveImages(req.files);
+    const removeSet = new Set(Array.isArray(req.body.removeImages) ? req.body.removeImages : req.body.removeImages ? [req.body.removeImages] : []);
+    try {
+      // The listing write serializes with reservation writes in checkout transactions.
+      await mongoose.connection.transaction(async session => {
+        const listing = await Listing.findById(req.params.id).session(session);
+        if (!listing) throw new ErrorResponse(404, 'Property not found.');
+        const upcoming = await Booking.find({ listing: listing._id, status: 'confirmed', checkOut: { $gt: new Date() } }).session(session);
+        if (upcoming.some(b => b.guests > data.guests || (data.availableFrom && b.checkIn < data.availableFrom) || (data.availableUntil && b.checkOut > data.availableUntil))) throw new ErrorResponse(409, 'These changes conflict with a confirmed reservation.');
+        const existingImages = listing.images?.length
+          ? listing.images.map(img => ({ url: img.url, filename: img.filename }))
+          : (listing.image?.url && listing.image.url !== '/images/property.svg' ? [{ url: listing.image.url, filename: listing.image.filename }] : []);
+        removedImages = existingImages.filter(img => removeSet.has(img.url));
+        const keptImages = existingImages.filter(img => img.url && img.url !== '/images/property.svg' && !removeSet.has(img.url));
+        if (keptImages.length + images.length > 6) {
+          throw new ErrorResponse(400, 'A villa can have at most 6 images. Remove some existing images before adding more.');
+        }
+        const combined = [...keptImages, ...images];
+        const coverIndex = req.body.coverImage !== undefined && req.body.coverImage !== '' ? Number(req.body.coverImage) : -1;
+        if (Number.isInteger(coverIndex) && coverIndex >= 0 && coverIndex < images.length) {
+          const targetIdx = keptImages.length + coverIndex;
+          combined.unshift(...combined.splice(targetIdx, 1));
+        } else if (typeof req.body.existingCover === 'string' && req.body.existingCover) {
+          const existingIdx = combined.findIndex(img => img.url === req.body.existingCover);
+          if (existingIdx > 0) combined.unshift(...combined.splice(existingIdx, 1));
+        }
+        Object.assign(listing, data);
+        if (!data.availableFrom) { listing.availableFrom = undefined; listing.availableUntil = undefined; }
+        if (data.latitude === undefined) { listing.latitude = undefined; listing.longitude = undefined; }
+        listing.images = combined;
+        listing.image = combined.length ? combined[0] : { url: '/images/property.svg' };
+        listing.status = 'approved';
+        listing.approvedBy = req.user._id;
+        await listing.save({ session });
+      });
+    } catch (error) {
+      await deleteImages(images);
+      throw error;
+    }
+    if (removedImages.length) await deleteImages(removedImages);
+    req.flash('success', 'Villa updated.');
+    res.redirect(req.path.startsWith('/admin/') ? '/admin/dashboard?section=properties' : `/listings/${req.params.id}`);
+  } catch (error) {
+    const status = error instanceof ErrorResponse ? error.statusCode : 500;
+    const message = status >= 500 ? 'Villa could not be saved. Please review the details and try again.' : error.message;
+    return listingForm(req, res, req.listing, status, new Error(message));
   }
-  // The listing write serializes with reservation writes in checkout transactions.
-  await mongoose.connection.transaction(async session => {
-    const listing = await Listing.findById(req.params.id).session(session);
-    const upcoming = await Booking.find({ listing: listing._id, status: 'confirmed', checkOut: { $gt: new Date() } }).session(session);
-    if (upcoming.some(b => b.guests > data.guests || (data.availableFrom && b.checkIn < data.availableFrom) || (data.availableUntil && b.checkOut > data.availableUntil))) throw new ErrorResponse(409, 'These changes conflict with a confirmed reservation.');
-    Object.assign(listing, data);
-    if (!data.availableFrom) { listing.availableFrom = undefined; listing.availableUntil = undefined; }
-    if (data.latitude === undefined) { listing.latitude = undefined; listing.longitude = undefined; }
-    if (images.length) { listing.images = images; listing.image = images[0]; }
-    listing.status='approved';
-    listing.approvedBy=req.user._id;
-    await listing.save({ session });
-  });
-  req.flash('success', 'Villa updated.');
-  res.redirect(req.path.startsWith('/admin/') ? '/admin/dashboard?section=properties' : `/listings/${req.params.id}`);
 };
 exports.destroyListing = async (req, res) => {
   await Listing.updateOne({ _id: req.params.id }, { $set: { status: 'archived' } });

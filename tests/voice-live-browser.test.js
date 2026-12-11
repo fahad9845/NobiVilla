@@ -43,6 +43,9 @@ test('browser Live audio, follow-ups, interruption, controls, denial, quota and 
     const pcm = Buffer.alloc(24000 * 2 * 3); for (let i = 0; i < pcm.length; i += 2) pcm.writeInt16LE(Math.round(Math.sin(i / 20) * 5000), i);
     callbacks.onmessage({ serverContent: { outputTranscription: { text: 'Here are available stays.' }, modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: pcm.toString('base64') } }] } } });
     await page.waitForFunction(() => document.querySelector('#nobi-voice-panel').dataset.state === 'speaking');
+    const framesWhileSpeaking = frames;
+    await page.waitForTimeout(300);
+    assert.equal(frames, framesWhileSpeaking);
     callbacks.onmessage({ serverContent: { interrupted: true } });
     await page.waitForFunction(() => document.querySelector('#nobi-voice-panel').dataset.state === 'listening').catch(async error => { console.log(await page.locator('#nobi-voice-panel').innerText(), errors); throw error; });
     await page.locator('#nobi-live-mute').click(); assert.equal(await page.locator('#nobi-live-mute').getAttribute('aria-pressed'), 'true');
@@ -85,8 +88,10 @@ test('browser speech recognition: removes Kannada, falls back from kn-IN, contin
       localStorage.setItem('nv-voice-language', 'kn-IN');
       window.__recInstances = [];
       window.__utterances = [];
+      window.__micRequests = 0;
       navigator.mediaDevices.getUserMedia = async () => {
         if (window.__denyMic) throw new DOMException('Denied', 'NotAllowedError');
+        window.__micRequests = (window.__micRequests || 0) + 1;
         const ctx = new AudioContext(), osc = ctx.createOscillator(), dest = ctx.createMediaStreamDestination();
         osc.connect(dest); osc.start();
         return dest.stream;
@@ -129,6 +134,7 @@ test('browser speech recognition: removes Kannada, falls back from kn-IN, contin
     // Automatically resumes listening after speech ends
     await page.waitForFunction(() => window.__recInstances.length >= 2 && document.querySelector('#nobi-voice-panel').dataset.state === 'listening');
     assert.equal(chats[0].language, 'en-IN');
+    assert.equal(await page.evaluate(() => window.__micRequests), 0);
 
     // Switch to Hindi and speak again
     await page.locator('#nobi-voice-mute').waitFor();

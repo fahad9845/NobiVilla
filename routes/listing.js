@@ -1,10 +1,10 @@
 const router = require('express').Router();
 const controller = require('../controllers/listings');
-const { isloggedIn, isOwner, isAdministrator } = require('../middleware');
+const { isloggedIn, isOwner, isAdministrator, validateCsrf } = require('../middleware');
 const { upload } = require('../utils/uploads');
 router.get('/', controller.index);
 router.get('/new', isloggedIn, isAdministrator, controller.rendernewForm);
-router.post('/', isloggedIn, isAdministrator, upload, controller.createListing);
+router.post('/', isloggedIn, isAdministrator, upload, validateCsrf, controller.createListing);
 router.get('/suggestions',async(req,res)=>{
   const term=String(req.query.q||'').trim().toLowerCase().slice(0,80);
   const records=await require('../models/listing').find(controller.publicStatus).select('title location state country category amenities price image.url').lean();
@@ -36,7 +36,7 @@ function oneEdit(a,b){
 }
 router.get('/:id', controller.showListing);
 router.get('/:id/edit', isloggedIn, isOwner, controller.renderEditForm);
-router.put('/:id', isloggedIn, isOwner, upload, controller.updateListing);
+router.put('/:id', isloggedIn, isOwner, upload, validateCsrf, controller.updateListing);
 router.delete('/:id', isloggedIn, isOwner, controller.destroyListing);
 router.post('/:id/wishlist', isloggedIn, controller.wishlist);
 module.exports = router;

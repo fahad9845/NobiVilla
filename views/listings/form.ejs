@@ -16,7 +16,7 @@
     <label>State<input name="listing[state]" maxlength="120" value="<%= v('state') %>"></label>
     <label>Country<input name="listing[country]" required maxlength="120" value="<%= v('country') %>"></label>
     <% for(const [key,label,min,max] of [['guests','Maximum guests',1,50],['bedrooms','Bedrooms',0,50],['bathrooms','Bathrooms',0,50],['beds','Beds',1,100],['cleaningFee','Cleaning fee (₹)',0,100000],['additionalCharges','Additional charges (₹)',0,100000],['discountPercent','Discount (%)',0,90]]) { %>
-      <label><%= label %><input name="listing[<%= key %>]" type="number" min="<%= min %>" max="<%= max %>" required value="<%= listing ? v(key) : (min || 0) %>"></label>
+      <label><%= label %><input name="listing[<%= key %>]" type="number" min="<%= min %>" max="<%= max %>" required value="<%= listing ? (listing[key] ?? (key === 'guests' ? 2 : ['bedrooms','bathrooms','beds'].includes(key) ? 1 : 0)) : (min || 0) %>"></label>
     <% } %>
     <label>Check-in time<input name="listing[checkInTime]" type="time" value="<%= v('checkInTime') %>"></label>
     <label>Check-out time<input name="listing[checkOutTime]" type="time" value="<%= v('checkOutTime') %>"></label>
@@ -24,12 +24,26 @@
     <label>Available until (optional)<input name="listing[availableUntil]" type="date" value="<%= date(v('availableUntil')) %>"></label>
     <label>Latitude (optional)<input name="listing[latitude]" type="number" min="-90" max="90" step="any" value="<%= v('latitude') %>"></label>
     <label>Longitude (optional)<input name="listing[longitude]" type="number" min="-180" max="180" step="any" value="<%= v('longitude') %>"></label>
-    <fieldset class="span-2"><legend>Amenities</legend><div class="checkbox-grid"><% config.amenities.forEach(a => { %><label><input type="checkbox" name="listing[amenities]" value="<%= a %>" <%= listing?.amenities.includes(a) ? 'checked' : '' %>><%= a %></label><% }) %></div></fieldset>
+    <fieldset class="span-2"><legend>Amenities</legend><div class="checkbox-grid"><% config.amenities.forEach(a => { %><label><input type="checkbox" name="listing[amenities]" value="<%= a %>" <%= listing?.amenities?.includes(a) ? 'checked' : '' %>><%= a %></label><% }) %></div></fieldset>
     <label class="span-2">House rules<textarea name="listing[houseRules]" maxlength="3000" rows="3"><%= v('houseRules') %></textarea></label>
     <label class="span-2">Cancellation policy<textarea name="listing[cancellationPolicy]" maxlength="3000" rows="3"><%= v('cancellationPolicy') %></textarea></label>
     <label class="span-2">Villa images<input data-image-picker name="image" type="file" accept="image/jpeg,image/png,image/webp" multiple><small>Up to 6 JPEG, PNG or WebP files, 5 MB each. Select the cover image before publishing.</small></label>
     <div class="span-2 image-preview" data-image-preview></div>
-    <% if(listing) { %><div class="span-2"><img class="thumbnail" src="<%= listing.image.url %>" alt="Current property image"></div><% } %>
+    <% const existingImages = listing?.images?.length ? listing.images : (listing?.image?.url && listing.image.url !== '/images/property.svg' ? [listing.image] : []); %>
+    <% if (existingImages.length) { %>
+      <div class="span-2">
+        <p class="overline">Current images (select cover or mark to remove)</p>
+        <div class="image-preview">
+          <% existingImages.forEach((img, idx) => { %>
+            <div class="image-preview-item">
+              <img src="<%= img.url %>" alt="Current property image <%= idx + 1 %>">
+              <label class="check"><input type="radio" name="existingCover" value="<%= img.url %>" <%= (listing?.image?.url === img.url || (!listing?.image?.url && idx === 0)) ? 'checked' : '' %>>Cover</label>
+              <label class="check"><input type="checkbox" name="removeImages" value="<%= img.url %>">Remove</label>
+            </div>
+          <% }) %>
+        </div>
+      </div>
+    <% } %>
   </div>
   <% if(!listing){ %><button name="intent" value="draft" class="secondary">Save as draft</button><% } %>
   <button><%= listing ? 'Save changes' : 'Publish villa' %></button>

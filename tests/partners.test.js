@@ -174,7 +174,7 @@ test('partner property submission stays hidden until administrator approval', as
     'listing[houseRules]': 'No smoking indoors.',
     'listing[cancellationPolicy]': 'Free cancellation up to 48 hours before check-in.'
   };
-  let upload = partner.post(`/partner/properties/new?_csrf=${partnerToken}`).field('intent', 'submit');
+  let upload = partner.post('/partner/properties/new').field('_csrf', partnerToken).field('intent', 'submit');
   for (const [key, value] of Object.entries(fields)) upload = upload.field(key, value);
   await upload.attach('image', png, { filename: 'villa.png', contentType: 'image/png' }).expect(302);
   property = await Listing.findOne({ title: 'Kasauli Cedar Villa' });
@@ -356,4 +356,169 @@ test('partner portal is responsive and readable in light and dark modes', { time
   } finally {
     await browser.close();
   }
+});
+
+test('administrator can add and edit a villa with multipart images, remove/add images, and see updates publicly', async () => {
+  const pngA = await sharp({ create: { width: 32, height: 32, channels: 3, background: { r: 20, g: 120, b: 80 } } }).png().toBuffer();
+  const pngB = await sharp({ create: { width: 32, height: 32, channels: 3, background: { r: 80, g: 40, b: 140 } } }).png().toBuffer();
+  const pngC = await sharp({ create: { width: 32, height: 32, channels: 3, background: { r: 200, g: 90, b: 30 } } }).png().toBuffer();
+
+  const newPage = await admin.get('/admin/villas/new').expect(200);
+  const newCsrf = csrf(newPage);
+  await admin.post('/admin/villas/new')
+    .field('_csrf', newCsrf)
+    .field('listing[title]', 'Admin Crest Villa')
+    .field('listing[description]', 'A serene hillside villa managed by NobiVilla administrators.')
+    .field('listing[category]', 'Mountains')
+    .field('listing[price]', '9500')
+    .field('listing[location]', 'Manali')
+    .field('listing[address]', '14 Pine Lane')
+    .field('listing[state]', 'Himachal Pradesh')
+    .field('listing[country]', 'India')
+    .field('listing[guests]', '6')
+    .field('listing[bedrooms]', '3')
+    .field('listing[bathrooms]', '2')
+    .field('listing[beds]', '3')
+    .field('listing[cleaningFee]', '500')
+    .field('listing[additionalCharges]', '0')
+    .field('listing[discountPercent]', '10')
+    .field('listing[amenities]', 'Wi-Fi')
+    .field('listing[houseRules]', 'No smoking indoors.')
+    .field('listing[cancellationPolicy]', 'Flexible 48h cancellation.')
+    .attach('image', pngA, 'villa-a.png')
+    .attach('image', pngB, 'villa-b.png')
+    .expect(302);
+
+  const created = await Listing.findOne({ title: 'Admin Crest Villa' });
+  assert.ok(created);
+  assert.equal(created.images.length, 2);
+  const imgAUrl = created.images[0].url;
+  const imgBUrl = created.images[1].url;
+
+  const editPage = await admin.get(`/admin/villas/${created.id}/edit`).expect(200);
+  assert.match(editPage.text, /Admin Crest Villa/);
+  assert.match(editPage.text, /name="existingCover"/);
+  assert.match(editPage.text, /name="removeImages"/);
+  const editCsrf = csrf(editPage);
+
+  await admin.post(`/admin/villas/${created.id}`)
+    .field('_csrf', editCsrf)
+    .field('listing[title]', 'Admin Crest Villa Updated')
+    .field('listing[description]', 'Updated serene hillside villa with mountain views and fireplace.')
+    .field('listing[category]', 'Mountains')
+    .field('listing[price]', '11200')
+    .field('listing[location]', 'Manali')
+    .field('listing[address]', '14A Upper Pine Lane')
+    .field('listing[state]', 'Himachal Pradesh')
+    .field('listing[country]', 'India')
+    .field('listing[guests]', '8')
+    .field('listing[bedrooms]', '4')
+    .field('listing[bathrooms]', '3')
+    .field('listing[beds]', '4')
+    .field('listing[cleaningFee]', '750')
+    .field('listing[additionalCharges]', '250')
+    .field('listing[discountPercent]', '15')
+    .field('listing[amenities]', 'Wi-Fi')
+    .field('listing[amenities]', 'Parking')
+    .field('listing[houseRules]', 'Quiet hours after 10 PM.')
+    .field('listing[cancellationPolicy]', 'Moderate 5-day cancellation.')
+    .field('removeImages', imgAUrl)
+    .field('existingCover', imgBUrl)
+    .attach('image', pngC, 'villa-c.png')
+    .expect(302);
+
+  const updated = await Listing.findById(created._id);
+  assert.equal(updated.title, 'Admin Crest Villa Updated');
+  assert.equal(updated.price, 11200);
+  assert.equal(updated.guests, 8);
+  assert.equal(updated.status, 'approved');
+  assert.equal(updated.images.length, 2);
+  assert.equal(updated.image.url, imgBUrl);
+  assert.ok(!updated.images.some(img => img.url === imgAUrl));
+
+  const homePage = await request(app).get('/listings').expect(200);
+  assert.match(homePage.text, /Admin Crest Villa Updated/);
+  const detailPage = await request(app).get(`/listings/${created.id}`).expect(200);
+  assert.match(detailPage.text, /Admin Crest Villa Updated/);
+  assert.match(detailPage.text, /Quiet hours after 10 PM/);
+  const searchPage = await request(app).get('/listings?q=Crest+Villa+Updated').expect(200);
+  assert.match(searchPage.text, /Admin Crest Villa Updated/);
+
+  const listingEditPage = await admin.get(`/listings/${created.id}/edit`).expect(200);
+  assert.match(listingEditPage.text, /\?_method=PUT/);
+});
+
+test('partner application tracking by application ID and email reflects admin decisions and blocks unauthorized access', async () => {
+  const applicant = request.agent(app);
+  const regToken = csrf(await applicant.get('/partner/register').expect(200));
+  await applicant.post('/partner/register').type('form').send({
+    _csrf: regToken,
+    ...application({
+      username: 'tara_partner',
+      email: 'tara@example.test',
+      fullName: 'Tara Nair',
+      businessName: 'Tara Heritage Stays'
+    })
+  }).expect(302);
+
+  const record = await PartnerApplication.findOne({ email: 'tara@example.test' });
+  assert.ok(record);
+
+  const tracker = request.agent(app);
+  const trackToken = csrf(await tracker.get('/partner/track').expect(200));
+
+  await tracker.post('/partner/track').type('form').send({
+    _csrf: trackToken,
+    applicationId: 'BAD-ID',
+    email: 'tara@example.test'
+  }).expect(400).then(res => {
+    assert.match(res.text, /valid Application ID/i);
+  });
+
+  await tracker.post('/partner/track').type('form').send({
+    _csrf: trackToken,
+    applicationId: record.applicationId,
+    email: 'intruder@example.test'
+  }).expect(404).then(res => {
+    assert.match(res.text, /No partner application matched/i);
+  });
+
+  await tracker.post('/partner/track').type('form').send({
+    _csrf: trackToken,
+    applicationId: record.applicationId,
+    email: 'tara@example.test'
+  }).expect(200).then(res => {
+    assert.match(res.text, new RegExp(record.applicationId));
+    assert.match(res.text, /Submitted \(Pending Approval\)/);
+  });
+
+  await admin.post(`/admin/partner-requests/${record.id}`).type('form').send({
+    _csrf: adminToken,
+    action: 'changes requested',
+    reason: 'Upload property ownership proof.'
+  }).expect(302);
+
+  await tracker.post('/partner/track').type('form').send({
+    _csrf: trackToken,
+    applicationId: record.applicationId,
+    email: 'tara@example.test'
+  }).expect(200).then(res => {
+    assert.match(res.text, /Additional Information Required/);
+    assert.match(res.text, /Upload property ownership proof/);
+  });
+
+  await admin.post(`/admin/partner-requests/${record.id}`).type('form').send({
+    _csrf: adminToken,
+    action: 'approve',
+    reason: 'Verified documents.'
+  }).expect(302);
+
+  await tracker.post('/partner/track').type('form').send({
+    _csrf: trackToken,
+    applicationId: record.applicationId,
+    email: 'tara@example.test'
+  }).expect(200).then(res => {
+    assert.match(res.text, /Approved/);
+    assert.match(res.text, /Verified documents/);
+  });
 });

@@ -1,6 +1,6 @@
 const router = require('express').Router();
 const controller = require('../controllers/partners');
-const { isloggedIn } = require('../middleware');
+const { isloggedIn, validateCsrf } = require('../middleware');
 const { upload } = require('../utils/uploads');
 const users = require('../controllers/users');
 
@@ -16,6 +16,8 @@ router.get('/partner/register', controller.renderRegister);
 router.post('/partner/register', controller.register);
 router.get('/partner/login', controller.renderLogin);
 router.post('/partner/login', controller.login);
+router.get('/partner/track', controller.renderTrack);
+router.post('/partner/track', controller.trackApplication);
 router.get(['/partner/status', '/partner/application-status'], partnerAccount, controller.status);
 router.get('/partner/application-status/data', partnerAccount, controller.applicationStatusJson);
 router.get('/partner/application/edit', partnerAccount, controller.renderApplicationEdit);
@@ -28,9 +30,9 @@ router.post('/partner/reset-password', users.reset);
 
 router.get('/partner/dashboard', partnerAccount, approvedPartnerApplication, controller.dashboard);
 router.get('/partner/properties/new', partnerAccount, approvedPartnerApplication, controller.renderPropertyForm);
-router.post('/partner/properties/new', partnerAccount, approvedPartnerApplication, upload, controller.saveProperty);
+router.post('/partner/properties/new', partnerAccount, approvedPartnerApplication, upload, validateCsrf, controller.saveProperty);
 router.get('/partner/properties/:id/edit', partnerAccount, approvedPartnerApplication, partnerProperty, controller.renderPropertyForm);
-router.post('/partner/properties/:id', partnerAccount, approvedPartnerApplication, partnerProperty, upload, controller.saveProperty);
+router.post('/partner/properties/:id', partnerAccount, approvedPartnerApplication, partnerProperty, upload, validateCsrf, controller.saveProperty);
 router.get('/partner/properties/:id/preview', partnerAccount, approvedPartnerApplication, partnerProperty, controller.previewProperty);
 router.post('/partner/properties/:id/unpublish', partnerAccount, approvedPartnerApplication, partnerProperty, controller.requestUnpublication);
 router.post('/partner/properties/:id/availability', partnerAccount, approvedPartnerApplication, partnerProperty, controller.updateAvailability);

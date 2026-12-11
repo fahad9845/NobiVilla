@@ -121,7 +121,13 @@
         radio.type = 'radio';
         radio.name = 'coverImage';
         radio.value = String(index);
-        radio.checked = index === 0;
+        const hasExistingCover = Boolean(document.querySelector('input[name="existingCover"]'));
+        radio.checked = !hasExistingCover && index === 0;
+        radio.addEventListener('change', () => {
+          if (radio.checked) {
+            document.querySelectorAll('input[name="existingCover"]').forEach(el => { el.checked = false; });
+          }
+        });
         label.append(radio, 'Cover');
         const remove = document.createElement('button');
         remove.type = 'button';
@@ -140,6 +146,11 @@
       });
     };
     imagePicker.addEventListener('change', renderImages);
+    document.querySelectorAll('input[name="existingCover"]').forEach(el => {
+      el.addEventListener('change', () => {
+        if (el.checked) document.querySelectorAll('input[name="coverImage"]').forEach(r => { r.checked = false; });
+      });
+    });
   }
   let activeSearch;
   async function search(url, push = true) {

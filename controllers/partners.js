@@ -180,7 +180,7 @@ exports.register = async (req, res, next) => {
     }
     req.login(user, error => {
       if (error) return next(error);
-      req.flash('success', 'Your application has been submitted successfully.');
+      req.flash('success', `Your application (${application.applicationId}) has been submitted successfully.`);
       res.redirect('/partner/application-status');
     });
   } catch (error) {
@@ -224,6 +224,52 @@ exports.login = async (req, res, next) => {
       }).catch(loginError => next(loginError));
     });
   })(req, res, next);
+};
+
+exports.renderTrack = (req, res) => {
+  res.render('partners/track', {
+    title: 'Track Partner Application · NobiVilla',
+    application: null,
+    form: { applicationId: String(req.query.applicationId || '').trim().toUpperCase(), email: String(req.query.email || '').trim().toLowerCase() },
+    trackError: null
+  });
+};
+
+exports.trackApplication = async (req, res) => {
+  const applicationIdInput = String(req.body.applicationId || '').trim().toUpperCase();
+  const emailInput = String(req.body.email || '').trim().toLowerCase();
+  const form = { applicationId: applicationIdInput, email: emailInput };
+  if (!/^NP-\d{4}-[A-Z0-9]{5}$/.test(applicationIdInput)) {
+    return res.status(400).render('partners/track', {
+      title: 'Track Partner Application · NobiVilla',
+      application: null,
+      form,
+      trackError: 'Enter a valid Application ID (for example, NP-2026-1A2B3).'
+    });
+  }
+  if (!emailInput || emailInput.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailInput)) {
+    return res.status(400).render('partners/track', {
+      title: 'Track Partner Application · NobiVilla',
+      application: null,
+      form,
+      trackError: 'Enter the registered email address used for your application.'
+    });
+  }
+  const application = await PartnerApplication.findOne({ applicationId: applicationIdInput, email: emailInput });
+  if (!application) {
+    return res.status(404).render('partners/track', {
+      title: 'Track Partner Application · NobiVilla',
+      application: null,
+      form,
+      trackError: 'No partner application matched that Application ID and email address. Please check both details and try again.'
+    });
+  }
+  res.render('partners/track', {
+    title: 'Track Partner Application · NobiVilla',
+    application,
+    form,
+    trackError: null
+  });
 };
 
 exports.status = async (req, res) => {
@@ -477,17 +523,19 @@ exports.adminApplicationAction = async (req, res) => {
   application.reviewedAt = new Date();
   await application.save();
   const partner = await User.findById(application.user);
-  if (action === 'approve') {
-    partner.role = 'partner';
-    partner.suspended = false;
-    await partner.save();
-  } else {
-    partner.suspended = false;
-    await partner.save();
+  if (partner) {
+    if (action === 'approve') {
+      partner.role = 'partner';
+      partner.suspended = false;
+      await partner.save();
+    } else {
+      partner.suspended = false;
+      await partner.save();
+    }
+    await notify(partner._id, `Your partner application was ${application.status.toLowerCase()}.`, '/partner/application-status', `partner-decision-${application.id}-${application.status}`);
   }
-  await notify(partner._id, `Your partner application was ${application.status.toLowerCase()}.`, '/partner/application-status', `partner-decision-${application.id}-${application.status}`);
   await Audit.create({ actor: req.user._id, actorRole: 'admin', action: `partner application ${application.status.toLowerCase()}`, target: application.applicationId, reason: decisionReason });
-  if (emailConfigured()) {
+  if (partner && emailConfigured()) {
     try { await sendPartnerDecisionEmail(partner, application); } catch { console.error('Partner decision email delivery failed.'); }
   }
   req.flash('success', 'Partner application updated.');

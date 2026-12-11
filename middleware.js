@@ -36,13 +36,23 @@ exports.isReviewAuthor = async (req, res, next) => {
   req.review = review;
   next();
 };
+
+function validateCsrfToken(req) {
+  const token = req.get('x-csrf-token') || req.body?._csrf;
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token) || !crypto.timingSafeEqual(Buffer.from(token), Buffer.from(req.session.csrf))) {
+    throw new ExpressError(403, 'Your form expired. Reload the page and try again.');
+  }
+}
+
 exports.csrf = (req, res, next) => {
   req.session.csrf ||= crypto.randomBytes(32).toString('hex');
   res.locals.csrfToken = req.session.csrf;
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
-    const token = req.get('x-csrf-token') || req.body?._csrf || (req.is('multipart/form-data') ? req.query._csrf : '');
-    if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token) || !crypto.timingSafeEqual(Buffer.from(token), Buffer.from(req.session.csrf))) throw new ExpressError(403, 'Your form expired. Reload the page and try again.');
-  }
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !req.is('multipart/form-data')) validateCsrfToken(req);
+  next();
+};
+
+exports.validateCsrf = (req, res, next) => {
+  validateCsrfToken(req);
   next();
 };
 

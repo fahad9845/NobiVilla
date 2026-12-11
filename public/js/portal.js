@@ -72,7 +72,16 @@ if (partnerRegister) {
     const existing = event.target.closest('label')?.querySelector('.field-error');
     existing?.remove();
   });
-  partnerRegister.addEventListener('submit', () => {
+  partnerRegister.addEventListener('submit', event => {
+    if (step < steps.length) {
+      event.preventDefault();
+      if (validateStep()) {
+        step += 1;
+        updateReview();
+        syncSteps();
+      }
+      return;
+    }
     partnerRegister.querySelectorAll('input,select,textarea').forEach(control => { control.disabled = false; });
   });
   partnerRegister.addEventListener('focusout', event => {
@@ -89,9 +98,12 @@ if (partnerRegister) {
   }, true);
   const password = partnerRegister.querySelector('[name="password"]');
   const confirm = partnerRegister.querySelector('[name="confirmPassword"]');
-  confirm?.addEventListener('input', () => {
-    confirm.setCustomValidity(confirm.value !== password.value ? 'Passwords must match.' : '');
-  });
+  const syncPasswordMatch = () => {
+    if (!confirm || !password) return;
+    confirm.setCustomValidity(confirm.value && confirm.value !== password.value ? 'Passwords must match.' : '');
+  };
+  password?.addEventListener('input', syncPasswordMatch);
+  confirm?.addEventListener('input', syncPasswordMatch);
   syncSteps();
 }
 document.querySelector('.mobile-toggle')?.addEventListener('click', event => {

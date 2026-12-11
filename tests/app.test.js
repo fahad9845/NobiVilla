@@ -174,15 +174,23 @@ test('Nobi Voice reports Gemini quota errors without exposing the API key', asyn
 });
 test('property create, validated image upload, edit without new image and ownership protection', async () => {
   const png = await sharp({create:{width:20,height:20,channels:3,background:'#faf0dd'}}).png().toBuffer();
-  let upload = host.post(`/listings?_csrf=${tokenHost}`);
+  let upload = host.post('/listings').field('_csrf',tokenHost);
   for(const [key,value] of Object.entries(fields)) if(key !== 'amenities') upload = upload.field(`listing[${key}]`,String(value));
+  for(const amenity of fields.amenities) upload = upload.field('listing[amenities]',amenity);
   const response = await upload.attach('image',png,{filename:'stay.png',contentType:'image/png'}).expect(302);
   const id = response.headers.location.split('/').pop(), created = await Listing.findById(id); assert.match(created.image.url,/\.webp$/); assert.equal(created.images.length,1);
-  await guest.post(`/listings/${id}?_method=PUT&_csrf=${tokenGuest}`).field('listing[title]','Intruder').expect(404);
-  let edit = host.post(`/listings/${id}?_method=PUT&_csrf=${tokenHost}`); for(const [key,value] of Object.entries({...fields,title:'Updated coffee retreat'})) if(key !== 'amenities') edit = edit.field(`listing[${key}]`,String(value));
+  await guest.post(`/listings/${id}?_method=PUT`).field('_csrf',tokenGuest).field('listing[title]','Intruder').expect(404);
+  let edit = host.post(`/listings/${id}?_method=PUT`).field('_csrf',tokenHost); for(const [key,value] of Object.entries({...fields,title:'Updated coffee retreat'})) if(key !== 'amenities') edit = edit.field(`listing[${key}]`,String(value));
+  for(const amenity of fields.amenities) edit = edit.field('listing[amenities]',amenity);
   await edit.expect(302); const updated = await Listing.findById(id); assert.equal(updated.title,'Updated coffee retreat'); assert.equal(updated.image.url,created.image.url);
-  await host.post(`/listings?_csrf=${tokenHost}`).attach('image',Buffer.from('not image'),{filename:'fake.png',contentType:'image/png'}).expect(400);
-  await host.post(`/listings?_csrf=${tokenHost}`).attach('image',Buffer.from('<svg/>'),{filename:'bad.svg',contentType:'image/svg+xml'}).expect(400);
+  const beforeRejected = await Listing.countDocuments({title:'Rejected multipart villa'});
+  await host.post('/listings').field('_csrf','0'.repeat(64)).field('listing[title]','Rejected multipart villa').attach('image',png,{filename:'rejected.png',contentType:'image/png'}).expect(403);
+  assert.equal(await Listing.countDocuments({title:'Rejected multipart villa'}),beforeRejected);
+  let invalid = host.post('/listings').field('_csrf',tokenHost); for(const [key,value] of Object.entries({...fields,title:'Retained villa details'})) if(key !== 'amenities') invalid = invalid.field(`listing[${key}]`,String(value));
+  for(const amenity of fields.amenities) invalid = invalid.field('listing[amenities]',amenity);
+  const invalidResponse = await invalid.attach('image',Buffer.from('not image'),{filename:'fake.png',contentType:'image/png'}).expect(400);
+  assert.match(invalidResponse.text,/Retained villa details/);
+  await host.post('/listings').field('_csrf',tokenHost).attach('image',Buffer.from('<svg/>'),{filename:'bad.svg',contentType:'image/svg+xml'}).expect(400);
   await host.post(`/listings/${id}?_method=DELETE`).type('form').send({_csrf:tokenHost}).expect(302); assert.equal((await Listing.findById(id)).status,'archived');
 });
 test('wishlist uses set semantics and survives requests', async () => {
@@ -413,18 +421,25 @@ test('discovery and planner edits require ownership', async () => {
 });
 test('administrator manages villa publication and public discovery',async()=>{
   const [operator,csrf]=await signIn('admin');
+  const png = await sharp({create:{width:24,height:18,channels:3,background:'#dce9df'}}).png().toBuffer();
   await operator.get('/admin/villas/new').expect(200);
-  let upload=operator.post('/admin/villas/new?_csrf='+csrf);
+  let upload=operator.post('/admin/villas/new').field('_csrf',csrf);
   for(const [key,value] of Object.entries({...fields,title:'Administrator catalog suite',price:1800,address:'Coffee Estate Road',additionalCharges:250,checkInTime:'14:00',checkOutTime:'11:00',cancellationPolicy:'Cancel at least 48 hours before check-in.'}))if(key!=='amenities')upload=upload.field('listing['+key+']',String(value));
   for(const amenity of fields.amenities)upload=upload.field('listing[amenities]',amenity);
-  const created=await upload.expect(302);
+  const created=await upload.attach('image',png,{filename:'cover.png',contentType:'image/png'}).attach('image',png,{filename:'second.png',contentType:'image/png'}).expect(302);
   const id=(await Listing.findOne({title:'Administrator catalog suite'})).id;
   const property=await Listing.findById(id);
-  assert.equal(property.status,'approved');assert.equal(String(property.approvedBy),String(property.owner));assert.equal(property.additionalCharges,250);assert.equal(property.checkInTime,'14:00');
+  assert.equal(property.status,'approved');assert.equal(String(property.approvedBy),String(property.owner));assert.equal(property.additionalCharges,250);assert.equal(property.checkInTime,'14:00');assert.equal(property.images.length,2);assert.equal(property.image.url,property.images[0].url);
   assert.equal(created.headers.location,'/admin/dashboard?section=properties');
   await operator.get('/admin/villas/'+id+'/edit').expect(200);
+  let edit=operator.post('/admin/villas/'+id).field('_csrf',csrf);
+  for(const [key,value] of Object.entries({...fields,title:'Administrator catalog suite updated',price:1900,address:'Updated Estate Road',additionalCharges:300,checkInTime:'15:00',checkOutTime:'10:30',cancellationPolicy:'Updated cancellation policy.'}))if(key!=='amenities')edit=edit.field('listing['+key+']',String(value));
+  for(const amenity of fields.amenities)edit=edit.field('listing[amenities]',amenity);
+  await edit.expect(302);
+  const edited=await Listing.findById(id);
+  assert.equal(edited.title,'Administrator catalog suite updated');assert.equal(edited.price,1900);assert.equal(edited.address,'Updated Estate Road');assert.equal(edited.additionalCharges,300);assert.equal(edited.checkInTime,'15:00');assert.equal(edited.images.length,2);
   for(const suffix of ['','&maxPrice=2000','&category=Farms'])assert.match((await request(app).get('/listings?q=Administrator+catalog+suite'+suffix).expect(200)).text,/Administrator catalog suite/);
-  await operator.get('/admin/dashboard?section=properties').expect(200);
+  assert.match((await operator.get('/admin/dashboard?section=properties').expect(200)).text,/Administrator catalog suite updated/);
   await operator.post('/admin/action/properties/'+id).send({_csrf:csrf,action:'unpublished'}).expect(302);
   await request(app).get('/listings/'+id).expect(404);
   await operator.post('/admin/action/properties/'+id).send({_csrf:csrf,action:'approved'}).expect(302);

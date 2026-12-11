@@ -15,7 +15,7 @@ const E = require('../utils/ExpressError');
 const { validate } = require('../schema');
 const notify = require('../utils/notify');
 const listingController = require('../controllers/listings');
-const { isOwner } = require('../middleware');
+const { isOwner, validateCsrf } = require('../middleware');
 const { upload } = require('../utils/uploads');
 
 const escapeRegex = value => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -60,9 +60,9 @@ function requiredReason(req) {
 router.get('/admin/login', (req, res) => res.render('portals/login', { prefix: 'admin', title: 'Administrator Portal' }));
 router.get('/admin/villas', administrator, (req, res) => res.redirect('/admin/dashboard?section=properties'));
 router.get('/admin/villas/new', administrator, listingController.rendernewForm);
-router.post('/admin/villas/new', administrator, upload, listingController.createListing);
+router.post('/admin/villas/new', administrator, upload, validateCsrf, listingController.createListing);
 router.get('/admin/villas/:id/edit', administrator, isOwner, listingController.renderEditForm);
-router.post('/admin/villas/:id', administrator, isOwner, upload, listingController.updateListing);
+router.post('/admin/villas/:id', administrator, isOwner, upload, validateCsrf, listingController.updateListing);
 router.post('/admin/login', async (req, res, next) => {
   const identity = typeof req.body.username === 'string' ? req.body.username.trim() : '';
   if (!identity || typeof req.body.password !== 'string' || req.body.password.length > 128) throw new E(400, 'Enter your username or email and password.');
