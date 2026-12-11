@@ -325,7 +325,25 @@ test('mobile bottom navigation, voice button, themes, and desktop layout across 
       assert.ok(navBox.y - (voiceBox.y + voiceBox.height) >= 16, `Gap above bottom nav ${navBox.y - (voiceBox.y + voiceBox.height)} < 16`);
       const svgCheck = await page.locator('.bottom-links svg').evaluateAll(els => els.map(s => ({ w: s.getBoundingClientRect().width, fill: getComputedStyle(s).fill })));
       assert.ok(svgCheck.every(s => s.w >= 21 && s.w <= 24 && s.fill === 'none'));
+
+      // Bottom navigation stays fixed at the bottom while scrolling
+      await page.evaluate(() => window.scrollTo(0, 600));
+      const navAfterScroll = await page.locator('.bottom-links').boundingBox();
+      assert.equal(Math.round(navAfterScroll.y + navAfterScroll.height), 844, `Bottom nav moved after scroll at ${width}px`);
     }
+
+    // Profile page has no verification badge/resend notice and fits cleanly on mobile
+    await page.setViewportSize({ width: 375, height: 812 });
+    const loginPage = await page.goto(`${base}/login`);
+    assert.ok(loginPage.ok());
+    await page.getByLabel('Username or email').fill('unverified');
+    await page.getByLabel('Password', { exact: true }).fill('Unverified-password!');
+    await page.getByRole('button', { name: 'Log in', exact: true }).click();
+    await page.waitForURL('**/dashboard');
+    await page.goto(`${base}/profile`);
+    const profileText = await page.locator('main').innerText();
+    assert.doesNotMatch(profileText, /Email unverified|Resend verification|Verify your email address/);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
 
     // Dark theme check on mobile
     await page.setViewportSize({ width: 375, height: 812 });

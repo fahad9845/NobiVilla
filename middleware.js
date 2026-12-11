@@ -13,15 +13,7 @@ exports.isloggedIn = (req, res, next) => {
   if (req.user.suspended) throw new ExpressError(403, 'This account is suspended.');
   next();
 };
-exports.requireVerifiedEmail = (req, res, next) => {
-  const { emailConfigured } = require('./utils/notify');
-  if (emailConfigured() && req.user?.role === 'user' && !req.user.emailVerified) {
-    if (req.get('accept') === 'application/json') throw new ExpressError(403, 'Verify your email address before continuing.');
-    req.flash('error', 'Please verify your email address before continuing.');
-    return res.redirect('/dashboard');
-  }
-  next();
-};
+exports.requireVerifiedEmail = (req, res, next) => next();
 exports.isAdmin = (req, res, next) => {
   if (req.user?.role !== 'admin' || req.user.suspended) throw new ExpressError(403, 'Administrator access required.');
   const scope=req.originalUrl.startsWith('/admin/host-applications')?'hosts':req.originalUrl.startsWith('/admin/listings')?'properties':req.originalUrl.startsWith('/admin/bookings')?'bookings':req.originalUrl.startsWith('/admin/users')?'users':'reports';

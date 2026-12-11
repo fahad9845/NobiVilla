@@ -57,10 +57,13 @@ button[data-loading="true"]::after{content:"";display:inline-block;width:12px;he
   .site-footer{padding:28px 0 calc(92px + env(safe-area-inset-bottom,0px))}
   .nav{min-height:62px;padding:10px 0;gap:10px}
   .brand{font-size:21px}
-  .page-heading{padding:20px 0 14px}
-  .page-heading h1,h1{font-size:clamp(24px,6.8vw,32px);margin:10px 0 12px}
-  .page-heading p{display:flex;flex-wrap:wrap;align-items:center;gap:8px;overflow-wrap:anywhere}
+  .page-heading{padding:16px 0 10px}
+  .page-heading h1,h1{font-size:clamp(22px,6.4vw,30px);margin:6px 0 10px}
+  .page-heading p{display:flex;flex-wrap:wrap;align-items:center;gap:8px;overflow-wrap:anywhere;margin:6px 0 10px}
   .panel{padding:16px;margin-bottom:16px}
+  .two-columns{grid-template-columns:1fr;gap:16px}
+  .two-columns .panel{margin-bottom:0}
+  .two-columns .panel button:not(.password-visibility){width:100%;min-height:46px}
   .narrow{margin:20px auto}
   .detail-grid{grid-template-columns:1fr;gap:18px}
   .booking-card{position:static}
@@ -81,10 +84,12 @@ button[data-loading="true"]::after{content:"";display:inline-block;width:12px;he
   .bottom-links a,.bottom-links a:hover,.bottom-links a:focus,.bottom-links a:visited{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:48px;padding:4px 2px;border-radius:12px;text-decoration:none;font-size:11px;font-weight:600;line-height:1.1;color:var(--muted);transition:background-color .15s,color .15s}
   .bottom-links .nav-ico{display:inline-flex;align-items:center;justify-content:center;width:44px;height:28px;border-radius:999px;transition:background-color .15s,color .15s}
   .bottom-links svg{display:block;width:22px;height:22px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-  .bottom-links a.active,.bottom-links a.active:hover,.bottom-links a.active:visited{color:var(--primary)}
-  .bottom-links a.active .nav-ico{background:var(--soft);color:var(--primary)}
+  .bottom-links a.active,.bottom-links a.active:hover,.bottom-links a.active:visited{background:#e3efe7;color:#12372a}
+  .bottom-links a.active .nav-ico{background:transparent;color:#12372a}
   .bottom-links a:hover{color:var(--ink)}
   .dark .bottom-links{background:var(--surface);box-shadow:0 -4px 18px rgba(0,0,0,.35)}
+  .dark .bottom-links a.active,.dark .bottom-links a.active:hover,.dark .bottom-links a.active:visited{background:var(--soft);color:var(--primary)}
+  .dark .bottom-links a.active .nav-ico{background:transparent;color:var(--primary)}
 }
 @media(max-width:480px){
   .property-grid{grid-template-columns:1fr;gap:20px}
