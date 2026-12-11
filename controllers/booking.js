@@ -64,6 +64,11 @@ exports.createBooking = async (req, res) => {
     }
   }
   if (!booking) throw new ErrorResponse(500, 'Unable to create a unique booking ID. Please try again.');
+  try {
+    await notify(booking.host, `New booking request ${booking.reference} for ${booking.title}.`, `/partner/dashboard?section=bookings`, `booking-request-host-${booking.id}`);
+  } catch {
+    console.error('Host booking notification persistence failed.');
+  }
   const destination = `/bookings/${booking.id}`;
   if (req.get('accept') === 'application/json') {
     return res.status(duplicateSubmission ? 200 : 201).json({
@@ -181,10 +186,10 @@ exports.confirm = async (req, res) => {
     return res.redirect(`/bookings/${confirmed.id}`);
   }
   await Promise.all([
-    notify(confirmed.user, 'Demo booking confirmed. No money was collected.', `/bookings/${confirmed.id}`, `confirmed-guest-${confirmed.id}`),
-    notify(confirmed.host, `New demo reservation for ${confirmed.title}.`, `/bookings/${confirmed.id}`, `confirmed-host-${confirmed.id}`)
+    notify(confirmed.user, 'Booking confirmed. No money was collected.', `/bookings/${confirmed.id}`, `confirmed-guest-${confirmed.id}`),
+    notify(confirmed.host, `New reservation for ${confirmed.title}.`, `/bookings/${confirmed.id}`, `confirmed-host-${confirmed.id}`)
   ]);
-  req.flash('success', 'Demo booking confirmed. No real payment was made.');
+  req.flash('success', 'Booking confirmed. No real payment was made.');
   // Notification failures never change reservation or payment state.
   if (emailConfigured()) {
     try {
@@ -202,7 +207,7 @@ exports.confirm = async (req, res) => {
 exports.fail = async (req, res) => {
   const booking = await Booking.findOne({ _id: req.params.bookingId, user: req.user._id, status: 'pending' });
   if (!booking) throw new ErrorResponse(409, 'Only pending checkout can simulate failure.');
-  await notify(req.user._id, 'Demo checkout failed. No charge or reservation was made.', `/bookings/${booking.id}`);
+  await notify(req.user._id, 'Checkout could not be completed. No charge or reservation was made.', `/bookings/${booking.id}`);
   req.flash('error', 'Simulated payment failure. No money charged. You can retry checkout.'); res.redirect(`/bookings/${booking.id}`);
 };
 exports.cancel = async (req, res) => {
@@ -229,7 +234,7 @@ exports.cancel = async (req, res) => {
       await sendBookingCancellationEmail(guestUser, booking, booking.reason);
     } catch { /* Non-fatal notification */ }
   }
-  req.flash('success', 'Booking cancelled. No real refund is due for demo checkout.'); res.redirect(`/bookings/${booking.id}`);
+  req.flash('success', 'Booking cancelled. No real refund was processed.'); res.redirect(`/bookings/${booking.id}`);
 };
 
 exports.receipt = async (req, res) => {
@@ -242,7 +247,7 @@ exports.receipt = async (req, res) => {
   const dateStr = v => (v ? new Date(v).toISOString().slice(0, 10) : 'Not recorded');
   const ref = (booking.reference || booking.bookingId || booking.id).replace(/[^a-zA-Z0-9_-]/g, '');
   const total = booking.pricing?.total ?? booking.totalAmount ?? 0;
-  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>NobiVilla Receipt ${esc(ref)}</title><style>body{font-family:Segoe UI,Arial,sans-serif;max-width:680px;margin:32px auto;padding:24px;color:#1c2421;border:1px solid #dce3dd;border-radius:12px}h1{color:#12372A;margin-top:0}dl{display:grid;grid-template-columns:1fr auto;gap:10px}dt{font-weight:600}dd{margin:0;text-align:right}.note{background:#faf5e9;border:1px solid #e8dfc8;padding:12px;border-radius:8px;font-size:13px;margin:18px 0}</style></head><body><h1>NobiVilla · Booking Receipt</h1><p>Reference: <strong>${esc(ref)}</strong> · Status: <strong>${esc(booking.status)}</strong></p><dl><dt>Property</dt><dd>${esc(booking.title || 'Stay')}</dd><dt>Location</dt><dd>${esc(booking.location || '')}</dd><dt>Check-in</dt><dd>${esc(dateStr(booking.checkIn))}</dd><dt>Check-out</dt><dd>${esc(dateStr(booking.checkOut))}</dd><dt>Guests</dt><dd>${esc(booking.guests ?? '')}</dd><dt>Total (INR)</dt><dd><strong>${esc(money(total))}</strong></dd></dl><div class="note">Demonstration checkout receipt. No real payment was collected.</div></body></html>`;
+  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>NobiVilla Receipt ${esc(ref)}</title><style>body{font-family:Segoe UI,Arial,sans-serif;max-width:680px;margin:32px auto;padding:24px;color:#1c2421;border:1px solid #dce3dd;border-radius:12px}h1{color:#12372A;margin-top:0}dl{display:grid;grid-template-columns:1fr auto;gap:10px}dt{font-weight:600}dd{margin:0;text-align:right}.note{background:#faf5e9;border:1px solid #e8dfc8;padding:12px;border-radius:8px;font-size:13px;margin:18px 0}</style></head><body><h1>NobiVilla · Booking Receipt</h1><p>Reference: <strong>${esc(ref)}</strong> · Status: <strong>${esc(booking.status)}</strong></p><dl><dt>Property</dt><dd>${esc(booking.title || 'Stay')}</dd><dt>Location</dt><dd>${esc(booking.location || '')}</dd><dt>Check-in</dt><dd>${esc(dateStr(booking.checkIn))}</dd><dt>Check-out</dt><dd>${esc(dateStr(booking.checkOut))}</dd><dt>Guests</dt><dd>${esc(booking.guests ?? '')}</dd><dt>Total (INR)</dt><dd><strong>${esc(money(total))}</strong></dd></dl><div class="note">Simulated checkout receipt. No real payment was collected.</div></body></html>`;
   res.set({
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Disposition': `attachment; filename="NobiVilla-Receipt-${ref}.html"`,

@@ -21,6 +21,7 @@ const mongoose = require('mongoose');
   const server = app.listen(port, () => {
     console.log(`NobiVilla isolated demo: http://localhost:${port}\nAccounts: nobiadmin, nobicustomer. Passwords are in .env.portals.local. Register a customer to test bookings. Temporary data; configured database untouched.`);
   });
-  const stop = () => server.close(async () => { await app.locals.sessionStore.close(); await mongoose.disconnect(); await mongo.stop(); process.exit(0); });
+  app.locals.voiceLive.attach(server);
+  const stop = () => { app.locals.voiceLive.close(); server.close(async () => { await app.locals.sessionStore.close(); await mongoose.disconnect(); await mongo.stop(); process.exit(0); }); };
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
 })().catch(err => { console.error(err.message); process.exit(1); });

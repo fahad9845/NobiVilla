@@ -6,6 +6,8 @@
   <nav aria-label="Dashboard">
     <% for(const [key,[label]] of sections){ %><a class="<%= key===section?'active':'' %>" href="/admin/dashboard?section=<%= key %>" <%- key===section?'aria-current="page"':'' %>><%= label %></a><% } %>
     <a href="/admin/security">Security</a><a href="/admin/email-settings">Email settings</a>
+    <p class="workspace-label">PROPERTY PARTNERS</p>
+    <a href="/admin/partner-requests">Partner Requests</a><a href="/admin/partners">Property Partners</a><a href="/admin/partner-property-requests">Partner Property Approvals</a>
   </nav>
   <form method="post" action="/logout"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="sidebar-logout">Logout</button></form>
 </aside>

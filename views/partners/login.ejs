@@ -1,0 +1,24 @@
+<% layout('/layouts/portal') %>
+<main class="portal-login">
+  <section class="login-story">
+    <a class="portal-brand" href="/"><img src="/images/favicon.svg" alt="" width="40"> NobiVilla.</a>
+    <div><p class="overline">PROPERTY PARTNER PORTAL</p><h1>Manage every stay with confidence.</h1><p>Submit properties, track approvals and stay close to your reservations.</p></div>
+    <small>Secure partner access</small>
+  </section>
+  <section class="login-form">
+    <div class="login-theme"><%- include('../includes/theme-button') %></div>
+    <div><p class="overline">WELCOME BACK</p><h2>Property Partner Login</h2><%- include('../includes/flash') %>
+      <form method="post" action="/partner/login">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <label>Username or email<input name="username" autocomplete="username" maxlength="254" required></label>
+        <label>Password<div class="password-input"><input id="partner-password" type="password" name="password" autocomplete="current-password" maxlength="128" required><button type="button" class="quiet" data-password="partner-password" aria-label="Show password"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button></div></label>
+        <label class="check"><input type="checkbox" name="remember" value="yes">Remember me for 7 days</label>
+        <a href="/partner/forgot-password">Forgot password?</a>
+        <button class="primary">Sign In</button>
+      </form>
+      <p class="back-link"><a href="/partner/application-status">Track Application</a></p>
+      <p class="back-link">New to NobiVilla? <a href="/partner/register">Apply Now</a></p>
+      <a class="back-link" href="/">← Back to Homepage</a>
+    </div>
+  </section>
+</main>

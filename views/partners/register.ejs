@@ -1,0 +1,51 @@
+<% layout('/layouts/portal') %>
+<main class="partner-public partner-form-page">
+  <header class="partner-public-header">
+    <a class="portal-brand" href="/"><img src="/images/favicon.svg" width="36" alt="">NobiVilla.</a>
+    <nav><a href="/partner/login">Partner Login</a><a href="/partner/application-status">Track Application</a><a href="/">Back to Homepage</a><%- include('../includes/theme-button') %></nav>
+  </header>
+  <section class="partner-registration">
+    <div class="partner-intro"><p class="overline">BECOME A PROPERTY PARTNER</p><h1><%= editApplication?'Update your application':'Tell us about your business.' %></h1><p>Your application will be reviewed by a NobiVilla administrator before partner access is enabled.</p></div>
+    <%- include('../includes/flash') %>
+    <form class="panel partner-form" data-partner-register method="post" action="<%= editApplication?'/partner/application/edit':'/partner/register' %>">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <ol class="partner-progress" aria-label="Application progress">
+        <li class="active" data-step-label="1"><span>1</span>Personal Information</li>
+        <li data-step-label="2"><span>2</span>Business Information</li>
+        <li data-step-label="3"><span>3</span>Account Details</li>
+        <li data-step-label="4"><span>4</span>Review and Submit</li>
+      </ol>
+      <fieldset data-register-step="1"><legend>Personal Information</legend><div class="form-grid">
+        <label>Full name <span aria-hidden="true">*</span><input name="fullName" minlength="2" maxlength="100" autocomplete="name" value="<%= form?.fullName || '' %>" required></label>
+        <label>Mobile number <span aria-hidden="true">*</span><input type="tel" name="phone" pattern="[+0-9 ()-]{7,22}" maxlength="22" autocomplete="tel" value="<%= form?.phone || '' %>" required></label>
+      </div></fieldset>
+      <fieldset data-register-step="2" hidden><legend>Business Information</legend><div class="form-grid">
+        <label>Hotel or business name <span aria-hidden="true">*</span><input name="businessName" minlength="2" maxlength="150" value="<%= form?.businessName || '' %>" required></label>
+        <label>Business type <span aria-hidden="true">*</span><select name="businessType" required><option value="">Select type</option><% for(const value of businessTypes){ %><option <%= form?.businessType===value?'selected':'' %>><%= value %></option><% } %></select></label>
+        <label>Applicant's role <span aria-hidden="true">*</span><select name="applicantRole" required><option value="">Select role</option><% for(const value of applicantRoles){ %><option <%= form?.applicantRole===value?'selected':'' %>><%= value %></option><% } %></select></label>
+        <label>Property location <span aria-hidden="true">*</span><input name="propertyLocation" minlength="2" maxlength="180" value="<%= form?.propertyLocation || '' %>" required></label>
+        <label>City <span aria-hidden="true">*</span><input name="city" minlength="2" maxlength="120" value="<%= form?.city || '' %>" required></label>
+        <label>State <span aria-hidden="true">*</span><input name="state" minlength="2" maxlength="120" value="<%= form?.state || '' %>" required></label>
+        <label class="span-2">Business address <span aria-hidden="true">*</span><textarea name="businessAddress" minlength="5" maxlength="500" rows="3" required><%= form?.businessAddress || '' %></textarea></label>
+        <label>Number of properties managed <span aria-hidden="true">*</span><input type="number" name="propertyCount" min="0" max="10000" value="<%= form?.propertyCount ?? 0 %>" required></label>
+        <label>Optional business website<input type="url" name="website" maxlength="500" placeholder="https://" value="<%= form?.website || '' %>"></label>
+        <label class="span-2">Brief business description <span aria-hidden="true">*</span><textarea name="businessDescription" minlength="10" maxlength="3000" rows="4" required><%= form?.businessDescription || '' %></textarea></label>
+      </div></fieldset>
+      <fieldset data-register-step="3" hidden><legend>Account Details</legend><div class="form-grid">
+        <label>Username <span aria-hidden="true">*</span><input name="username" minlength="3" maxlength="30" pattern="[a-zA-Z0-9_-]{3,30}" autocomplete="username" value="<%= form?.username || '' %>" <%= editApplication?'readonly':'' %> required></label>
+        <label>Email address <span aria-hidden="true">*</span><input type="email" name="email" maxlength="254" autocomplete="email" value="<%= form?.email || '' %>" <%= editApplication?'readonly':'' %> required></label>
+        <% if(!editApplication){ %>
+          <label>Password <span aria-hidden="true">*</span><div class="password-input"><input id="partner-register-password" type="password" name="password" minlength="10" maxlength="128" autocomplete="new-password" required><button type="button" class="quiet" data-password="partner-register-password" aria-label="Show password">Show</button></div></label>
+          <label>Confirm password <span aria-hidden="true">*</span><div class="password-input"><input id="partner-confirm-password" type="password" name="confirmPassword" minlength="10" maxlength="128" autocomplete="new-password" required><button type="button" class="quiet" data-password="partner-confirm-password" aria-label="Show password">Show</button></div></label>
+        <% } %>
+      </div></fieldset>
+      <fieldset data-register-step="4" hidden><legend>Review and Submit</legend>
+        <p>Review your details before submitting. By continuing, you confirm that you are authorized to manage or list these properties.</p>
+        <div class="partner-review-summary" data-review-summary></div>
+        <label class="check"><input type="checkbox" name="authorized" value="yes" <%= form?.authorized?'checked':'' %> required>I confirm that I am authorized to manage or list these properties.</label>
+      </fieldset>
+      <div class="partner-form-actions"><button type="button" class="quiet" data-register-prev hidden>Previous</button><button type="button" data-register-next>Next</button><button class="full" data-register-submit hidden><%= editApplication?'Resubmit Application':'Submit application' %></button></div>
+      <p class="partner-form-note"><span aria-hidden="true">*</span> Required fields</p>
+    </form>
+  </section>
+</main>

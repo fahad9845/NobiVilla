@@ -1,0 +1,59 @@
+<% layout('/layouts/portal');
+const status = application.status;
+const activityAt = wanted => application.activity?.find(item=>item.status===wanted)?.at;
+const stages = [
+  {label:'Application Submitted',status:'Pending Approval',date:activityAt('Pending Approval')||application.createdAt},
+  {label:'Under Review',status:'Under Review',date:activityAt('Under Review')},
+  {label:'Admin Decision',status:'Decision',date:activityAt('Approved')||activityAt('Rejected')||activityAt('Changes Requested')||activityAt('Suspended')},
+  {label:'Ready to List Properties',status:'Approved',date:activityAt('Approved')}
+];
+const completed = status==='Approved' ? 4 : status==='Pending Approval' ? 1 : status==='Under Review' ? 2 : 3;
+const messages = {
+  'Pending Approval':'Your application has been successfully submitted.',
+  'Under Review':'Our administrator is reviewing your application. You will receive an update once a decision is made.',
+  'Changes Requested':'Additional information is required. Please review the administrator’s remarks and update your application.',
+  'Approved':'Congratulations! Your application has been approved. You can now start listing your properties on NobiVilla.',
+  'Rejected':'Your application could not be approved at this time.',
+  'Suspended':'Your partner account is currently suspended. Please contact NobiVilla support.'
+};
+const formatDate = value => value ? new Date(value).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'}) : '';
+%>
+<main class="partner-public partner-status-page">
+  <header class="partner-public-header">
+    <a class="portal-brand" href="/"><img src="/images/favicon.svg" width="36" alt="">NobiVilla.</a>
+    <nav><a href="/partner/login">Partner Login</a><a href="/">Back to Homepage</a><%- include('../includes/theme-button') %></nav>
+  </header>
+  <section class="partner-status-page-content">
+    <div class="page-title partner-status-heading"><div><p class="overline">APPLICATION STATUS</p><h1>Welcome, <%= application.fullName %></h1><p><%= messages[status] %></p></div><span class="status-pill status-<%= status.toLowerCase().replaceAll(' ','-') %>" data-status-updated="<%= new Date(application.statusUpdatedAt||application.updatedAt).toISOString() %>"><%= status %></span></div>
+    <%- include('../includes/flash') %>
+    <section class="panel application-summary">
+      <div><p class="overline">APPLICATION REFERENCE</p><h2><%= application.applicationId %></h2><button type="button" class="quiet" data-copy-reference="<%= application.applicationId %>">Copy reference</button></div>
+      <dl><div><dt>Applicant</dt><dd><%= application.fullName %></dd></div><div><dt>Business</dt><dd><%= application.businessName %></dd></div><div><dt>Submitted</dt><dd><%= formatDate(application.createdAt) %></dd></div><div><dt>Last updated</dt><dd><%= formatDate(application.statusUpdatedAt||application.updatedAt) %></dd></div></dl>
+    </section>
+    <section class="panel submitted-business-details"><p class="overline">SUBMITTED BUSINESS DETAILS</p><h2><%= application.businessName %></h2><dl><div><dt>Business type</dt><dd><%= application.businessType %></dd></div><div><dt>Applicant role</dt><dd><%= application.applicantRole %></dd></div><div><dt>Location</dt><dd><%= application.propertyLocation %>, <%= application.city %>, <%= application.state %></dd></div><div><dt>Properties managed</dt><dd><%= application.propertyCount %></dd></div><div><dt>Business address</dt><dd><%= application.businessAddress %></dd></div><div><dt>Website</dt><dd><%= application.website||'Not provided' %></dd></div></dl><p><strong>Business description:</strong> <%= application.businessDescription %></p></section>
+    <section class="panel">
+      <div class="section-heading"><div><p class="overline">APPLICATION PROGRESS</p><h2>Where your application stands</h2></div><button type="button" class="quiet" data-refresh-status>Refresh Status</button></div>
+      <ol class="application-tracker" aria-label="Application progress">
+        <% stages.forEach((stage,index)=>{ const stageNumber=index+1; const state=stageNumber<completed?'complete':stageNumber===completed?'current':'future'; %>
+          <li class="<%= state %>"><span class="tracker-icon" aria-hidden="true"><%= state==='complete'?'✓':stageNumber %></span><div><strong><%= stage.label %></strong><small><%= stage.date?formatDate(stage.date):state==='current'?'Current stage':'Not yet reached' %></small></div></li>
+        <% }) %>
+      </ol>
+      <% if(status==='Rejected'||status==='Changes Requested'||status==='Suspended'){ %><div class="status-note"><strong>Administrator remarks</strong><p><%= application.decisionReason||'No additional remarks were provided.' %></p></div><% } %>
+      <div class="actions status-actions">
+        <a class="button" href="/partner/application-status">Track My Application</a>
+        <a class="button quiet" href="/partner">Back to Partner Portal</a>
+        <% if(status==='Changes Requested'){ %><a class="button" href="/partner/application/edit">Edit and Resubmit</a><% } %>
+        <% if(status==='Approved'){ %><a class="button" href="/partner/dashboard">Go to Dashboard</a><a class="button quiet" href="/partner/properties/new">Add Your First Property</a><% } %>
+        <% if(status==='Rejected'){ %><a class="button quiet" href="/contact">Contact Support</a><% } %>
+        <% if(status==='Suspended'){ %><a class="button quiet" href="/contact">Contact Support</a><% } %>
+      </div>
+    </section>
+    <section class="panel"><p class="overline">NOTIFICATIONS</p><h2>Recent updates</h2><% if(!notifications.length){ %><p class="empty">No notifications yet.</p><% }else{ %><% notifications.forEach(notification=>{ %><p><a href="<%= notification.href||'/partner/application-status' %>"><%= notification.message %></a><small> · <%= formatDate(notification.createdAt) %></small></p><% }) %><% } %></section>
+    <section class="panel">
+      <p class="overline">APPLICATION ACTIVITY</p><h2>Activity timeline</h2>
+      <% if(!application.activity?.length){ %><p class="empty">No activity has been recorded.</p><% }else{ %><ol class="activity-timeline"><% [...application.activity].sort((a,b)=>new Date(a.at)-new Date(b.at)).forEach(item=>{ %><li><strong><%= item.message %></strong><time datetime="<%= item.at.toISOString() %>"><%= formatDate(item.at) %></time></li><% }) %></ol><% } %>
+    </section>
+    <section class="panel partner-contact-card"><div><p class="overline">NEED HELP?</p><h2>Contact NobiVilla support</h2><p>Questions about your application? Our support team can help.</p></div><a class="button quiet" href="/contact">Contact Support</a></section>
+    <form method="post" action="/logout" class="partner-status-logout"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="quiet">Logout</button></form>
+  </section>
+</main>

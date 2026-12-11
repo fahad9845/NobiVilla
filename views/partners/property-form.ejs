@@ -1,0 +1,31 @@
+<% layout('/layouts/portal'); const v=key=>listing?.[key]??''; %>
+<div class="portal-shell">
+  <aside class="portal-sidebar"><a class="portal-brand" href="/"><img src="/images/favicon.svg" width="34" alt="">NobiVilla.</a><p class="workspace-label">PROPERTY PARTNER</p><nav><a href="/partner/dashboard">Overview</a><a class="active" href="/partner/properties/new">Add New Property</a><a href="/partner/dashboard?section=properties">My Properties</a></nav><form method="post" action="/logout"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="sidebar-logout">Logout</button></form></aside>
+  <div class="portal-main"><header class="portal-top"><span>Partner workspace / <strong><%= listing?'Edit property':'Add property' %></strong></span><a href="/partner/dashboard">Dashboard</a><%- include('../includes/theme-button') %></header>
+    <main id="main"><div class="page-title"><div><p class="overline">PROPERTY LISTING</p><h1><%= listing?'Edit your property':'Add a new property' %></h1><p>Properties remain hidden until an administrator approves them.</p></div></div><%- include('../includes/flash') %>
+      <form class="panel partner-property-form" method="post" action="<%= formAction %>" enctype="multipart/form-data">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <div class="form-grid">
+          <label class="span-2">Property name<input name="listing[title]" minlength="3" maxlength="120" value="<%= v('title') %>" required></label>
+          <label class="span-2">Description<textarea name="listing[description]" minlength="10" maxlength="6000" rows="5" required><%= v('description') %></textarea></label>
+          <label>Property category<select name="listing[category]" required><% for(const category of config.categories){ %><option <%= v('category')===category?'selected':'' %>><%= category %></option><% } %></select></label>
+          <label>Price per night (₹)<input type="number" name="listing[price]" min="1" max="1000000" step="0.01" value="<%= v('price') %>" required></label>
+          <label>Complete address<input name="listing[address]" maxlength="300" value="<%= v('address') %>"></label>
+          <label>City / location<input name="listing[location]" maxlength="120" value="<%= v('location') %>" required></label>
+          <label>State<input name="listing[state]" maxlength="120" value="<%= v('state') %>"></label>
+          <label>Country<input name="listing[country]" maxlength="120" value="<%= v('country') %>" required></label>
+          <% for(const [key,label,min,max] of [['guests','Maximum guest capacity',1,50],['bedrooms','Bedrooms',0,50],['bathrooms','Bathrooms',0,50],['beds','Number of beds',1,100]]){ %><label><%= label %><input type="number" name="listing[<%= key %>]" min="<%= min %>" max="<%= max %>" value="<%= listing?v(key):(key==='guests'?2:key==='beds'?1:1) %>" required></label><% } %>
+          <label>Check-in time<input type="time" name="listing[checkInTime]" value="<%= v('checkInTime') %>"></label>
+          <label>Check-out time<input type="time" name="listing[checkOutTime]" value="<%= v('checkOutTime') %>"></label>
+          <fieldset class="span-2"><legend>Amenities</legend><div class="checkbox-grid"><% for(const amenity of config.amenities){ %><label><input type="checkbox" name="listing[amenities]" value="<%= amenity %>" <%= listing?.amenities?.includes(amenity)?'checked':'' %>><%= amenity %></label><% } %></div></fieldset>
+          <label class="span-2">House rules<textarea name="listing[houseRules]" maxlength="3000" rows="3"><%= v('houseRules') %></textarea></label>
+          <label class="span-2">Cancellation policy<textarea name="listing[cancellationPolicy]" maxlength="3000" rows="3"><%= v('cancellationPolicy') %></textarea></label>
+          <label class="span-2">Property images<input data-image-picker name="image" type="file" accept="image/jpeg,image/png,image/webp" multiple><small>Up to 6 JPEG, PNG or WebP files, 5 MB each.</small></label>
+          <div class="span-2 image-preview" data-image-preview></div>
+          <% if(listing?.images?.length){ %><div class="span-2 partner-existing-images"><% for(const image of listing.images){ %><img src="<%= image.url %>" alt="Existing property image"><% } %></div><% } %>
+        </div>
+        <div class="actions partner-form-actions"><button class="quiet" name="intent" value="draft">Save as Draft</button><button class="quiet" name="intent" value="preview">Preview Property</button><button name="intent" value="submit">Submit for Approval</button></div>
+      </form>
+    </main>
+  </div>
+</div>

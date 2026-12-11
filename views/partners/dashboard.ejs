@@ -1,0 +1,52 @@
+<% layout('/layouts/portal'); const sectionTitle={overview:'Overview',properties:'My Properties',bookings:'Property Bookings',availability:'Manage Availability',notifications:'Notifications',profile:'My Profile',password:'Change Password'}[section]; %>
+<div class="portal-shell">
+  <aside class="portal-sidebar" id="portal-sidebar">
+    <a class="portal-brand" href="/"><img src="/images/favicon.svg" width="34" alt="">NobiVilla.</a>
+    <p class="workspace-label">PROPERTY PARTNER</p>
+    <nav aria-label="Partner dashboard">
+      <% for(const [key,label] of [['overview','Overview'],['properties','My Properties'],['bookings','Bookings'],['notifications','Notifications'],['profile','My Profile'],['password','Change Password']]){ %><a class="<%= section===key?'active':'' %>" href="/partner/dashboard?section=<%= key %>"><%= label %></a><% } %>
+      <a href="/partner/properties/new">Add Property</a>
+      <a href="/partner/application-status">Application Status</a>
+    </nav>
+    <form method="post" action="/logout"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="sidebar-logout">Logout</button></form>
+  </aside>
+  <div class="portal-main">
+    <header class="portal-top"><button class="quiet mobile-toggle" aria-controls="portal-sidebar" aria-expanded="false">Menu</button><span>Partner workspace / <strong><%= sectionTitle %></strong></span><a href="/">View website</a><span class="avatar"><%= currUser.username.slice(0,2).toUpperCase() %></span><%- include('../includes/theme-button') %></header>
+    <main id="main">
+      <div class="page-title"><div><p class="overline">NOBIVILLA PROPERTY PARTNER</p><h1><%= section==='overview'?'Welcome, '+currUser.displayName : sectionTitle %></h1><p><span class="status-pill status-approved">Approved Partner</span> · <%= application.businessName %></p></div><% if(section==='overview'||section==='properties'){ %><a class="button" href="/partner/properties/new">+ Add New Property</a><% } %></div>
+      <%- include('../includes/flash') %>
+      <% if(section==='overview'){ %>
+        <div class="stat-grid">
+          <% for(const [label,value] of [['Total properties',stats.total],['Published properties',stats.published],['Pending properties',stats.pending],['Total bookings',stats.reservations]]){ %><article class="stat"><p><%= label %></p><strong><%= value %></strong><small>Live database total</small></article><% } %>
+        </div>
+        <section class="panel"><h2>Recent properties</h2><% if(!listings.length){ %><p class="empty">No properties yet. Add your first listing to begin.</p><% } %><% for(const listing of listings.slice(0,5)){ %><p><strong><%= listing.title %></strong> · <span class="badge"><%= listing.status %></span> · <%= money(listing.price) %>/night</p><% } %></section>
+        <section class="panel"><h2>Upcoming reservations</h2><% if(!bookings.some(b=>b.status==='confirmed'&&b.checkIn>=new Date())){ %><p class="empty">No upcoming reservations.</p><% } %><% for(const booking of bookings.filter(b=>b.status==='confirmed'&&b.checkIn>=new Date()).slice(0,5)){ %><p><%= booking.reference||booking.id %> · <%= booking.listing?.title||booking.title %> · <%= date(booking.checkIn) %> · <%= booking.guests %> guests</p><% } %></section>
+        <section class="panel"><div class="section-heading"><div><p class="overline">RECENT UPDATES</p><h2>Notifications</h2></div><a href="/partner/dashboard?section=notifications">View all</a></div><% if(!notifications.length){ %><p class="empty">No notifications yet.</p><% } %><% for(const notification of notifications.slice(0,5)){ %><p><a href="<%= notification.href||'/partner/dashboard' %>"><%= notification.message %></a></p><% } %></section>
+      <% } %>
+      <% if(section==='properties'){ %>
+        <section class="panel"><div class="table-header"><h2>My properties</h2></div><% if(!listings.length){ %><p class="empty">No properties have been submitted.</p><% } %>
+          <% for(const listing of listings){ const propertyStatus = listing.status==='approved'?'Approved':listing.status==='under review'?'Under Review':listing.status==='changes requested'?'Changes Requested':listing.status==='rejected'?'Rejected':listing.status==='draft'?'Draft':'Submitted'; const propertyStages=['Draft','Submitted','Under Review','Approved','Published']; const propertyIndex=propertyStatus==='Draft'?1:propertyStatus==='Submitted'?2:propertyStatus==='Under Review'?3:propertyStatus==='Approved'?5:propertyStatus==='Rejected'||propertyStatus==='Changes Requested'?3:5; const propertyDate=listing.moderationActivity?.find(item=>item.status===propertyStatus)?.at||listing.createdAt; %><article class="record property-record"><div><h3><%= listing.title %> <span class="badge"><%= listing.status %></span></h3><p><%= listing.location %>, <%= listing.state %> · <%= money(listing.price) %>/night</p><% if(listing.moderationReason){ %><p><strong>Review note:</strong> <%= listing.moderationReason %></p><% } %><p><a href="/partner/properties/<%= listing.id %>/edit">Edit property</a> · <a href="/partner/properties/<%= listing.id %>/preview">Preview</a></p>
+            <ol class="property-tracker" aria-label="Property approval progress"><% propertyStages.forEach((stage,index)=>{ const stageNumber=index+1; const state=stageNumber<propertyIndex?'complete':stageNumber===propertyIndex?'current':'future'; %><li class="<%= state %>"><span aria-hidden="true"><%= state==='complete'?'✓':stageNumber %></span><span><strong><%= stage %></strong><small><%= stageNumber===propertyIndex&&propertyDate?new Date(propertyDate).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'}):state==='complete'?'Completed':'Not yet reached' %></small></span></li><% }) %></ol>
+          </div>
+          <% if(listing.status==='approved'){ %><form method="post" action="/partner/properties/<%= listing.id %>/unpublish"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><label>Reason for unpublication<input name="reason" maxlength="500" required></label><button class="quiet">Request unpublication</button></form><% } %></article><% } %>
+        </section>
+      <% } %>
+      <% if(section==='bookings'){ %>
+        <section class="panel"><h2>Reservations for my properties</h2><div class="table-scroll"><table><thead><tr><th>Booking</th><th>Property</th><th>Guests</th><th>Dates</th><th>Amount</th><th>Status</th></tr></thead><tbody><% for(const booking of bookings){ %><tr><td><%= booking.reference||booking.bookingId||booking.id %></td><td><%= booking.listing?.title||booking.title %></td><td><%= booking.guests %></td><td><%= date(booking.checkIn) %><br><%= date(booking.checkOut) %></td><td><%= money(booking.pricing?.total||booking.totalAmount||0) %></td><td><span class="badge"><%= booking.status %></span></td></tr><% } %></tbody></table></div><% if(!bookings.length){ %><p class="empty">No reservations yet.</p><% } %></section>
+      <% } %>
+      <% if(section==='availability'){ %>
+        <% for(const listing of listings.filter(item=>item.status==='approved')){ %><section class="panel narrow"><h2><%= listing.title %></h2><form method="post" action="/partner/properties/<%= listing.id %>/availability"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><label>Available from<input type="date" name="availableFrom" value="<%= date(listing.availableFrom) %>" required></label><label>Available until<input type="date" name="availableUntil" value="<%= date(listing.availableUntil) %>" required></label><button>Update availability</button></form></section><% } %><% if(!listings.some(item=>item.status==='approved')){ %><p class="empty">Availability can be managed after a property is published.</p><% } %>
+      <% } %>
+      <% if(section==='notifications'){ %>
+        <section class="panel"><form method="post" action="/partner/notifications/read"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="quiet">Mark all read</button></form><% for(const notification of notifications){ %><article class="record"><div><p><a href="<%= notification.href||'/partner/dashboard' %>"><%= notification.message %></a></p><small><%= date(notification.createdAt) %> · <%= notification.read?'Read':'Unread' %></small></div></article><% } %><% if(!notifications.length){ %><p class="empty">No notifications.</p><% } %></section>
+      <% } %>
+      <% if(section==='profile'){ %>
+        <section class="panel narrow"><h2>Partner profile</h2><p>@<%= currUser.username %> · <%= application.email %></p><form method="post" action="/partner/profile"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><label>Display name<input name="displayName" maxlength="100" value="<%= currUser.displayName||'' %>"></label><label>Contact phone<input name="phone" maxlength="22" value="<%= currUser.phone||'' %>"></label><button>Save profile</button></form></section>
+      <% } %>
+      <% if(section==='password'){ %>
+        <section class="panel narrow"><h2>Change password</h2><form method="post" action="/partner/password"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><label>Current password<input type="password" name="oldPassword" autocomplete="current-password" required maxlength="128"></label><label>New password<input type="password" name="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>Confirm password<input type="password" name="confirmPassword" minlength="10" maxlength="128" autocomplete="new-password" required></label><button>Change password</button></form></section>
+      <% } %>
+    </main>
+    <footer class="portal-footer">NobiVilla · Property Partner workspace <span>Property publication is administrator approved.</span></footer>
+  </div>
+</div>

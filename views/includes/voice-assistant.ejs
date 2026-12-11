@@ -1,0 +1,51 @@
+<button id="nobi-voice-toggle" class="nobi-voice-toggle" type="button" aria-label="Open Nobi Voice" aria-controls="nobi-voice-panel" aria-expanded="false">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 0 0 3.5-3.5V6a3.5 3.5 0 1 0-7 0v6a3.5 3.5 0 0 0 3.5 3.5Z"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/></svg>
+</button>
+<aside id="nobi-voice-panel" class="nobi-voice-panel" aria-label="Nobi Voice assistant" hidden>
+  <header class="nobi-voice-header">
+    <div>
+      <span class="nobi-voice-eyebrow">NOBIVILLA ASSISTANT</span>
+      <h2>Nobi Voice</h2>
+    </div>
+    <div class="nobi-voice-header-actions">
+      <button id="nobi-voice-mute" type="button" aria-label="Mute voice" aria-pressed="false">
+        <svg class="voice-unmuted" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6.5 9H3v6h3.5l4.5 4V5Zm4 3a5 5 0 0 1 0 8m2.5-10.5a8.5 8.5 0 0 1 0 13"/></svg>
+        <svg class="voice-muted" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6.5 9H3v6h3.5l4.5 4V5Zm4 4 5 5m0-5-5 5"/></svg>
+      </button>
+      <button id="nobi-voice-close" type="button" aria-label="Close Nobi Voice">&times;</button>
+    </div>
+  </header>
+  <div class="nobi-voice-controls">
+    <label for="nobi-voice-language">Language</label>
+    <select id="nobi-voice-language">
+      <option value="en-IN" selected>English</option>
+      <option value="hi-IN">Hindi</option>
+    </select>
+  </div>
+  <div id="nobi-voice-status" class="nobi-voice-status" role="status" aria-live="polite">
+    <span class="nobi-voice-status-dot" aria-hidden="true"></span>
+    <span>Ready</span>
+  </div>
+  <div class="nobi-voice-waveform" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+  <div id="nobi-voice-transcript" class="nobi-voice-transcript" aria-live="polite">
+    <p class="nobi-voice-message assistant">Hello. I can help you find a stay, check availability, or guide you through booking and cancellation.</p>
+  </div>
+  <div id="nobi-voice-results" class="nobi-voice-results"></div>
+  <div class="nobi-voice-actions">
+    <button id="nobi-live-start" type="button">Start Conversation</button>
+    <button id="nobi-live-mute" class="secondary" type="button" aria-pressed="false" hidden>Mute mic</button>
+    <button id="nobi-live-end" type="button" hidden>End Conversation</button>
+    <button id="nobi-voice-mic" class="nobi-voice-mic" type="button" aria-label="Start speaking">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 0 0 3.5-3.5V6a3.5 3.5 0 1 0-7 0v6a3.5 3.5 0 0 0 3.5 3.5Z"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/></svg>
+      <span>Browser voice</span>
+    </button>
+    <button id="nobi-voice-stop" class="secondary" type="button" hidden>Stop speaking</button>
+    <button id="nobi-voice-retry" class="secondary" type="button" hidden>Retry</button>
+  </div>
+  <form id="nobi-voice-form" class="nobi-voice-form">
+    <label class="sr-only" for="nobi-voice-input">Message Nobi Voice</label>
+    <input id="nobi-voice-input" name="message" type="text" maxlength="600" autocomplete="off" placeholder="Or type your question...">
+    <button type="submit" aria-label="Send message">Send</button>
+  </form>
+  <p class="nobi-voice-privacy">Starting sends microphone audio to Google Gemini for AI processing. NobiVilla does not save recordings or transcripts. Google may use free-tier data to improve its products. Do not share passwords, payment details or personal information. Confirm bookings and cancellations on the existing pages.</p>
+</aside>

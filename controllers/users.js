@@ -2,7 +2,6 @@ const crypto = require('node:crypto');
 const Joi = require('joi');
 const passport = require('passport');
 const User = require('../models/user');
-const Application = require('../models/application');
 const Audit = require('../models/audit');
 const { validate, signupSchema } = require('../schema');
 const {
@@ -176,7 +175,9 @@ exports.changePassword = async (req, res, next) => {
 };
 
 exports.forgot = async (req, res) => {
-  const destination = req.path === '/admin/forgot-password' ? req.path : '/forgot-password';
+  const destination = req.path === '/admin/forgot-password' || req.path === '/partner/forgot-password'
+    ? req.path
+    : '/forgot-password';
   const address = validate(emailSchema, req.body.email);
   const confirmation = 'If an eligible account exists, recovery instructions may be sent to its registered email address. Delivery is not confirmed here.';
   if (!emailConfigured()) {
@@ -185,7 +186,11 @@ exports.forgot = async (req, res) => {
     return res.redirect(destination);
   }
 
-  const roleFilter = req.path === '/admin/forgot-password' ? { role: 'admin' } : { role: 'user' };
+  const roleFilter = req.path === '/admin/forgot-password'
+    ? { role: 'admin' }
+    : req.path === '/partner/forgot-password'
+      ? { role: 'partner' }
+      : { role: 'user' };
   const user = await User.findOne({ email: new RegExp(`^${escapeRegex(address)}$`, 'i'), suspended: false, ...roleFilter });
 
   if (user) {
@@ -199,7 +204,9 @@ exports.forgot = async (req, res) => {
     try {
       const resetUrl = user.role === 'admin'
         ? `${config.baseUrl}/admin/reset-password?token=${token}`
-        : `${config.baseUrl}/reset-password?token=${token}`;
+        : user.role === 'partner'
+          ? `${config.baseUrl}/partner/reset-password?token=${token}`
+          : `${config.baseUrl}/reset-password?token=${token}`;
       await sendForgotPasswordEmail(user, resetUrl);
     } catch {
       await User.updateOne({ _id: user._id, resetHash: user.resetHash }, { $unset: { resetHash: 1, resetExpires: 1 } });
@@ -222,7 +229,12 @@ exports.reset = async (req, res) => {
   const credentials = new User();
   await credentials.setPassword(password);
   const user = await User.findOneAndUpdate(
-    { resetHash: hash, resetExpires: { $gt: new Date() }, suspended: false, ...(req.path.startsWith('/admin/') ? { role: 'admin' } : { role: 'user' }) },
+    {
+      resetHash: hash,
+      resetExpires: { $gt: new Date() },
+      suspended: false,
+      ...(req.path.startsWith('/admin/') ? { role: 'admin' } : req.path.startsWith('/partner/') ? { role: 'partner' } : { role: 'user' })
+    },
     {
       $set: {
         hash: credentials.hash,

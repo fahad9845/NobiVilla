@@ -10,7 +10,9 @@
     "dev": "node --watch app.js",
     "demo": "node scripts/demo.js",
     "email:check": "node scripts/check-email.js",
-    "test": "node --test --test-concurrency=1 tests/app.test.js tests/portals.test.js tests/audit.test.js tests/auth-repair.test.js tests/customer-mode.test.js",
+    "test": "node --test --test-concurrency=1 tests/app.test.js tests/portals.test.js tests/partners.test.js tests/audit.test.js tests/auth-repair.test.js tests/customer-mode.test.js tests/voice-live.test.js",
+    "test:voice-browser": "node --test tests/voice-live-browser.test.js",
+    "voice:check": "node scripts/check-live-model.js",
     "check": "node scripts/check.js",
     "lint": "node scripts/check.js",
     "build": "node scripts/check.js",
@@ -27,8 +29,9 @@
   "keywords": [],
   "author": "Uzaif Shaikh",
   "license": "ISC",
-  "description": "NobiVilla property booking platform with secure demonstration checkout",
+  "description": "NobiVilla property booking platform with simulated checkout",
   "dependencies": {
+    "@google/genai": "^2.32.0",
     "cloudinary": "^2.11.0",
     "connect-flash": "^0.1.1",
     "connect-mongo": "^5.1.0",
@@ -47,7 +50,8 @@
     "passport": "^0.7.0",
     "passport-local": "^1.0.0",
     "passport-local-mongoose": "^8.0.0",
-    "sharp": "^0.35.6"
+    "sharp": "^0.35.6",
+    "ws": "^8.18.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",

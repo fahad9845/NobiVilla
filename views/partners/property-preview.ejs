@@ -1,0 +1,9 @@
+<% layout('/layouts/portal') %>
+<main class="partner-public partner-preview">
+  <header class="partner-public-header"><a class="portal-brand" href="/"><img src="/images/favicon.svg" width="36" alt="">NobiVilla.</a><nav><a href="/partner/dashboard?section=properties">Back to My Properties</a></nav></header>
+  <section class="panel property-preview-card">
+    <img src="<%= listing.image?.url||'/images/property.svg' %>" alt="<%= listing.title %>">
+    <p class="overline">PARTNER PREVIEW · <%= listing.status %></p><h1><%= listing.title %></h1><p><%= listing.location %>, <%= listing.state %>, <%= listing.country %></p><p><strong><%= money(listing.price) %> / night</strong></p><p><%= listing.description %></p>
+    <div class="actions"><a class="button quiet" href="/partner/properties/<%= listing.id %>/edit">Edit property</a><a class="button" href="/partner/dashboard?section=properties">Return to dashboard</a></div>
+  </section>
+</main>

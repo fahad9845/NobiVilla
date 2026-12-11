@@ -3,7 +3,7 @@ const schema = new mongoose.Schema({
   email: { type: String, required: true, lowercase: true, trim: true, unique: true }, displayName: { type: String, maxlength: 100 }, bio: { type: String, maxlength: 1000 },
   phone: { type: String, trim: true, maxlength: 22 },
   avatarUrl: {type:String,maxlength:1000},
-  role: { type: String, enum: ['user', 'admin'], default: 'user' }, suspended: { type: Boolean, default: false },
+  role: { type: String, enum: ['user', 'admin', 'partner'], default: 'user' }, suspended: { type: Boolean, default: false },
   developmentCredential: {type:Boolean,default:false},
   mustChangePassword: {type:Boolean,default:false},
   emailVerified: {type:Boolean,default:false},

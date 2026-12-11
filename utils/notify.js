@@ -367,6 +367,49 @@ async function sendPropertyRejectionEmail(owner, listing, reason) {
   });
 }
 
+async function sendPartnerApplicationEmail(user, application) {
+  return sendTemplated(user?.email, 'NobiVilla Property Partner application received', {
+    heading: 'Your application was submitted',
+    bodyLines: [
+      `Hello ${nameOf(user)},`,
+      `Your application (${application?.applicationId || ''}) for ${application?.businessName || 'your business'} has been received.`,
+      'An administrator will review it. You can check the latest status from your Partner Login.'
+    ],
+    ctaLabel: 'Check Application Status',
+    ctaUrl: `${config.baseUrl}/partner/application-status`
+  });
+}
+
+async function sendPartnerDecisionEmail(user, application) {
+  const approved = application?.status === 'Approved';
+  return sendTemplated(user?.email, `NobiVilla partner application: ${application?.status || 'updated'}`, {
+    heading: approved ? 'Your partner application was approved' : 'Update on your partner application',
+    bodyLines: [
+      `Hello ${nameOf(user)},`,
+      `Your application (${application?.applicationId || ''}) is now ${application?.status || 'updated'}.`,
+      application?.decisionReason ? `Administrator note: ${application.decisionReason}` : '',
+      approved ? 'You can now sign in and submit properties for administrator approval.' : 'Sign in to view your application status.'
+    ],
+    ctaLabel: approved ? 'Open Partner Dashboard' : 'View Application Status',
+    ctaUrl: `${config.baseUrl}${approved ? '/partner/dashboard' : '/partner/application-status'}`
+  });
+}
+
+async function sendPartnerPropertyDecisionEmail(user, listing) {
+  const approved = listing?.status === 'approved';
+  return sendTemplated(user?.email, `NobiVilla property review: ${listing?.title || ''}`, {
+    heading: approved ? 'Your property is now published' : 'Property review update',
+    bodyLines: [
+      `Hello ${nameOf(user)},`,
+      `"${listing?.title || 'Your property'}" is now ${listing?.status || 'updated'}.`,
+      listing?.moderationReason ? `Administrator note: ${listing.moderationReason}` : '',
+      approved ? 'It is now visible in public listings and available for customer bookings.' : 'Review the note and resubmit your corrected listing.'
+    ],
+    ctaLabel: 'Manage Properties',
+    ctaUrl: `${config.baseUrl}/partner/dashboard?section=properties`
+  });
+}
+
 async function sendAdministratorInvitationEmail(adminUser, loginUrl = `${config.baseUrl}/admin/login`) {
   return sendTemplated(adminUser?.email, 'NobiVilla Administrator Account Invitation', {
     heading: 'Administrator access granted',
@@ -400,5 +443,8 @@ module.exports = {
   sendHostApplicationRejectionEmail,
   sendPropertyApprovalEmail,
   sendPropertyRejectionEmail,
+  sendPartnerApplicationEmail,
+  sendPartnerDecisionEmail,
+  sendPartnerPropertyDecisionEmail,
   sendAdministratorInvitationEmail
 };

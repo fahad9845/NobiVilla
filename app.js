@@ -15,12 +15,14 @@ const { publicErrorMessage } = require('./utils/request-errors');
 
 function createApp(options = {}) {
   const app = express();
+  app.locals.voiceLive = require('./utils/voice-live').createLiveService();
   app.disable('x-powered-by');
   if (config.production) app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS || 1));
   app.engine('ejs', require('ejs-mate'));
   app.set('view engine', 'ejs'); app.set('views', path.join(__dirname, 'views'));
   app.use(helmet({ contentSecurityPolicy: { directives: {
     defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'"], imgSrc: ["'self'", 'data:', 'https:'],
+    connectSrc: ["'self'", 'ws:', 'wss:'],
     objectSrc: ["'none'"], frameAncestors: ["'none'"], upgradeInsecureRequests: config.production ? [] : null
   } } }));
   app.use(express.static(path.join(__dirname, 'public'), { maxAge: config.production ? '1d' : 0 }));
@@ -36,7 +38,11 @@ function createApp(options = {}) {
   passport.use(new LocalStrategy(User.authenticate()));
   passport.serializeUser((user, done) => done(null, { id: user.id, version: user.authVersion || 0 }));
   passport.deserializeUser(async (stored, done) => {
-    try { const user = await User.findById(stored.id); done(null, user && !user.suspended && (user.authVersion || 0) === stored.version ? user : false); } catch (err) { done(err); }
+    try {
+      const user = await User.findById(stored.id);
+      const sessionValid = user && (user.role === 'partner' || !user.suspended) && (user.authVersion || 0) === stored.version;
+      done(null, sessionValid ? user : false);
+    } catch (err) { done(err); }
   });
   app.use(passport.initialize()); app.use(passport.session());
   app.use((req, res, next) => {
@@ -74,7 +80,7 @@ function createApp(options = {}) {
     next();
   });
   const authLimiter = rateLimit({ windowMs: 15 * 60000, limit: options.test ? 1000 : 30, standardHeaders: 'draft-7', legacyHeaders: false, message: 'Too many attempts. Try again in 15 minutes.' });
-  app.use(['/login', '/admin/login', '/signup', '/admin/reset-password', '/admin/security', '/admin/email-settings', '/admin/forgot-password', '/forgot-password', '/reset-password', '/resend-verification', '/verify-email'], authLimiter);
+  app.use(['/login', '/partner/login', '/partner/register', '/admin/login', '/signup', '/admin/reset-password', '/admin/security', '/admin/email-settings', '/admin/forgot-password', '/partner/forgot-password', '/partner/reset-password', '/forgot-password', '/reset-password', '/resend-verification', '/verify-email'], authLimiter);
   app.use(rateLimit({ windowMs: 60000, limit: options.test ? 5000 : 240, standardHeaders: 'draft-7', legacyHeaders: false }));
   app.get('/health', (req, res) => res.status(mongoose.connection.readyState === 1 ? 200 : 503).json({ status: mongoose.connection.readyState === 1 ? 'ok' : 'unavailable' }));
   app.get('/', (req, res) => res.redirect('/listings'));
@@ -82,10 +88,12 @@ function createApp(options = {}) {
   app.use('/listings/:id/reviews', require('./routes/review'));
   app.use('/listings', require('./routes/listing'));
   app.use('/', require('./routes/owner-tools'));
+  app.use('/', require('./routes/partners'));
   app.use('/', require('./routes/portals'));
   app.use('/', require('./routes/user'));
   app.use('/planner', require('./routes/planner'));
   app.use('/', require('./routes/dashboard'));
+  app.use('/', require('./routes/voice-assistant'));
   app.use('/', require('./routes/pages'));
   app.use((req, res) => res.status(404).render('error', { err: { message: 'Page not found.' } }));
   app.use((err, req, res, next) => {
@@ -105,7 +113,8 @@ async function start() {
   await require('./utils/production-guard')();
   const app = createApp();
   const server = app.listen(Number(process.env.PORT || 8080), () => console.log(`NobiVilla running at ${config.baseUrl}`));
-  const close = () => server.close(async () => { await app.locals.sessionStore.close(); await mongoose.disconnect(); process.exit(0); });
+  app.locals.voiceLive.attach(server);
+  const close = () => { app.locals.voiceLive.close(); server.close(async () => { await app.locals.sessionStore.close(); await mongoose.disconnect(); process.exit(0); }); };
   process.on('SIGTERM', close); process.on('SIGINT', close);
   return server;
 }

@@ -1,0 +1,21 @@
+<% layout('/layouts/portal') %>
+<main class="partner-public">
+  <header class="partner-public-header">
+    <a class="portal-brand" href="/"><img src="/images/favicon.svg" width="36" alt="">NobiVilla.</a>
+    <nav><a href="/partner/login">Partner Login</a><a href="/partner/application-status">Track Application</a><a class="button" href="/partner/register">Apply Now</a><%- include('../includes/theme-button') %></nav>
+  </header>
+  <section class="partner-hero">
+    <div>
+      <p class="overline">PROPERTY PARTNER PROGRAM</p>
+      <h1>Your Property. New Possibilities.</h1>
+      <p class="partner-hero-description">List your hotel, villa, resort, or holiday home on NobiVilla and welcome more guests through one simple partner workspace.</p>
+      <div class="actions"><a class="button" href="/partner/register">Apply Now</a><a class="button quiet" href="/partner/login">Partner Login</a><a class="button secondary" href="/partner/application-status">Track Application</a></div>
+    </div>
+    <div class="partner-hero-card"><span class="partner-hero-icon" aria-hidden="true"><svg viewBox="0 0 24 24" role="img"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10.5V20h13v-9.5M9 20v-5h6v5"/></svg></span><strong>One partner workspace</strong><p>Submit listings, track approval, manage availability and review reservations from one secure dashboard.</p></div>
+  </section>
+  <section class="partner-steps">
+    <article><span>01</span><h2>Submit your application</h2><p>Tell us about your business and the properties you manage.</p></article>
+    <article><span>02</span><h2>Receive administrator approval</h2><p>Our team reviews your application and confirms your partner access.</p></article>
+    <article><span>03</span><h2>List and manage your properties</h2><p>Add properties, submit them for review and manage approved reservations.</p></article>
+  </section>
+</main>

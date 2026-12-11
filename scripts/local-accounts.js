@@ -20,6 +20,7 @@ const {MongoMemoryReplSet}=require('mongodb-memory-server');
   const app=require('../app').createApp();store=app.locals.sessionStore;
   await Promise.all(Object.values(mongoose.models).map(model=>model.createIndexes()));
   const server=app.listen(Number(process.env.PORT||8080),'127.0.0.1',()=>console.log('Local development: http://127.0.0.1:'+(process.env.PORT||8080)));
-  await new Promise((resolve,reject)=>{server.on('error',reject);for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>server.close(resolve));});
+  app.locals.voiceLive.attach(server);
+  await new Promise((resolve,reject)=>{server.on('error',reject);for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{app.locals.voiceLive.close();server.close(resolve);});});
  }finally{if(store)await store.close();await mongoose.disconnect();await mongo.stop({doCleanup:false});}
 })().catch(error=>{console.error(String(error.message).replace(/mongodb(?:\+srv)?:\/\/\S+/gi,'[database]'));process.exitCode=1;});

@@ -10,6 +10,7 @@ const Notification = require('../models/notification');
 const Complaint = require('../models/complaint');
 const Payment = require('../models/payment');
 const Settings = require('../models/settings');
+const PartnerApplication = require('../models/partner-application');
 const E = require('../utils/ExpressError');
 const { validate } = require('../schema');
 const notify = require('../utils/notify');
@@ -113,7 +114,11 @@ router.get(['/admin', '/admin/dashboard'], administrator, async (req, res) => {
       ['Confirmed bookings', Booking, { status: 'confirmed' }],
       ['Cancelled bookings', Booking, { status: { $in: ['cancelled', 'Cancelled'] } }],
       ['Completed bookings', Booking, { status: 'completed' }],
-      ['Open complaints', Complaint, { status: { $ne: 'resolved' } }]
+      ['Open complaints', Complaint, { status: { $ne: 'resolved' } }],
+      ['Total partners', PartnerApplication, { status: { $in: ['Approved', 'Suspended'] } }],
+      ['Pending partner applications', PartnerApplication, { status: 'Pending Approval' }],
+      ['Approved partners', PartnerApplication, { status: 'Approved' }],
+      ['Pending partner properties', Listing, { status: { $in: ['pending', 'under review', 'changes requested'] }, owner: { $in: await User.find({ role: 'partner' }).distinct('_id') } }]
     ];
     stats = await Promise.all(definitions.map(async ([label, Model, filter]) => ({ label, value: await Model.countDocuments(dated(filter)) })));
     const revenue = await Booking.aggregate([{ $match: dated({ paid: true, paymentMode: { $ne: 'demo' }, status: { $in: ['confirmed', 'completed'] } }) }, { $group: { _id: null, total: { $sum: '$pricing.total' } } }]);
@@ -137,6 +142,7 @@ router.get(['/admin', '/admin/dashboard'], administrator, async (req, res) => {
   } else if (section === 'properties') {
     const filter = q ? { title: regex } : {};
     if (req.query.status) filter.status = req.query.status;
+    if (mongoose.isValidObjectId(req.query.owner)) filter.owner = req.query.owner;
     await fetch(Listing, filter, 'owner');
   } else if (['bookings', 'pending', 'confirmed', 'cancelled', 'completed'].includes(section)) {
     const filter = {};
@@ -149,6 +155,7 @@ router.get(['/admin', '/admin/dashboard'], administrator, async (req, res) => {
     if (statusFilters[section]) filter.status = statusFilters[section];
     else if (req.query.status) filter.status = req.query.status;
     if (mongoose.isValidObjectId(req.query.user)) filter.user = req.query.user;
+    if (mongoose.isValidObjectId(req.query.host)) filter.host = req.query.host;
     if (q) filter.$or = [{ reference: regex }, { bookingId: regex }, { name: regex }, { title: regex }];
     await fetch(Booking, filter, ['user', 'listing']);
   } else if (section === 'customers') {

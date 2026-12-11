@@ -97,7 +97,7 @@
     try { toggle.checked = localStorage.getItem('nobivilla-tax') === 'true'; } catch { /* Storage can be disabled. */ }
     const update = () => {
       document.querySelectorAll('[data-price]').forEach(el => { el.textContent = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(toggle.checked ? el.dataset.tax : el.dataset.price)); });
-      document.getElementById('tax-caption').textContent = toggle.checked ? 'Nightly price includes configured demo tax; cleaning and service fees are shown at checkout.' : 'Nightly rates exclude stay fees. Full totals are shown before confirmation.';
+      document.getElementById('tax-caption').textContent = toggle.checked ? 'Nightly price includes configured test tax; cleaning and service fees are shown at checkout.' : 'Nightly rates exclude stay fees. Full totals are shown before confirmation.';
       try { localStorage.setItem('nobivilla-tax', String(toggle.checked)); } catch { /* Storage can be disabled. */ }
     };
     toggle.addEventListener('change', update); update();

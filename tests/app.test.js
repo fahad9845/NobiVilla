@@ -15,6 +15,7 @@ process.env.DEMO_TAX_RATE = '0.1'; process.env.SERVICE_FEE_RATE = '0.05';
 for (const key of ['CLOUDINARY_CLOUD_NAME','COLOUD_NAME','SMTP_HOST','SMTP_PORT','SMTP_SECURE','SMTP_USER','SMTP_PASS','EMAIL','EMAIL_PASS','EMAIL_FROM','MAIL_FROM_EMAIL']) process.env[key] = '';
 let mongo, app, server, host, guest, other, admin, listing, tokenGuest, tokenHost, tokenOther, tokenAdmin;
 let User, Listing, Booking, Review, Payment;
+const voiceAssistant = require('../utils/voice-assistant');
 const password = 'Testing-stays-2026!';
 const token = response => { const match = response.text.match(/name="csrf-token" content="([^"]+)"/); assert.ok(match, response.text.slice(0,300)); return match[1]; };
 const date = n => new Date(Date.now() + n * 86400000).toISOString().slice(0,10);
@@ -71,6 +72,106 @@ test('property details, footer and account pages render without runtime errors',
   await guest.get('/become-host').expect(404);
   await admin.get('/admin').expect(200); await request(app).get('/missing').expect(404); await request(app).get('/listings/not-an-id').expect(400);
 });
+test('destinations use live property counts and removed feature routes stay unavailable', async () => {
+  const destinations = await request(app).get('/destinations').expect(200);
+  assert.match(destinations.text,/Explore popular destinations/);
+  assert.match(destinations.text,/Coorg/);
+  assert.match(destinations.text,/1 property/);
+  assert.match(destinations.text,/href="\/listings\?q=Coorg"/);
+  assert.match(destinations.text,/loading="lazy"/);
+  assert.doesNotMatch(destinations.text,/From ₹/);
+  const listings = await request(app).get('/listings').expect(200);
+  assert.doesNotMatch(listings.text,/NobiAI|Surprise me|\/surprise/);
+  await request(app).get('/surprise').expect(404);
+});
+test('Nobi Voice uses approved database data and keeps private bookings out of Gemini', async () => {
+  const originalFetch = global.fetch;
+  const originalKey = process.env.GEMINI_API_KEY;
+  const originalModel = process.env.GEMINI_MODEL;
+  try {
+    delete process.env.GEMINI_API_KEY;
+    const agent = request.agent(app);
+    const csrf = token(await agent.get('/listings').expect(200));
+    await agent.post('/voice-assistant/chat').set('accept','application/json').send({_csrf:csrf,message:'Find villas in Coorg',language:'en-IN'}).expect(503);
+
+    process.env.GEMINI_API_KEY = 'test-key';
+    process.env.GEMINI_MODEL = 'test-model';
+    let calls = 0;
+    global.fetch = async (url, options) => {
+      calls += 1;
+      const body = JSON.parse(options.body);
+      if (calls === 1) {
+        assert.match(url,/test-model/);
+        assert.doesNotMatch(options.body,/test-key/);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'search_properties', args: { query: 'Coorg', guests: 4 } } }] } }] })
+        };
+      }
+      const functionResponse = body.contents.at(-1).parts[0].functionResponse;
+      assert.equal(functionResponse.name,'search_properties');
+      assert.equal(functionResponse.response.properties.length,1);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ candidates: [{ content: { role: 'model', parts: [{ text: 'I found one suitable stay in Coorg.' }] } }] })
+      };
+    };
+    const response = await agent.post('/voice-assistant/chat').set('accept','application/json').send({_csrf:csrf,message:'Find villas in Coorg',language:'en-IN'}).expect(200);
+    assert.equal(response.body.properties.length,1);
+    assert.equal(response.body.properties[0].title,'Coorg garden retreat');
+    assert.match(response.body.text,/one suitable stay/);
+
+    const guestUser = await User.findOne({username:'guest'});
+    await Booking.create({
+      listing: listing._id,
+      user: guestUser._id,
+      host: listing.owner,
+      title: listing.title,
+      checkIn: date(60),
+      checkOut: date(62),
+      guests: 2,
+      status: 'pending',
+      pricing: { total: 4000 }
+    });
+    calls = 0;
+    global.fetch = async () => {
+      calls += 1;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'get_my_bookings', args: {} } }] } }] })
+      };
+    };
+    const privateResponse = await guest.post('/voice-assistant/chat').set('accept','application/json').send({_csrf:tokenGuest,message:'Open my bookings',language:'en-IN'}).expect(200);
+    assert.equal(calls,1);
+    assert.equal(privateResponse.body.actionUrl,'/bookings');
+    assert.ok(privateResponse.body.bookings.length > 0);
+
+    const available = await voiceAssistant.checkAvailability({ propertyId: listing.id, checkIn: date(60), checkOut: date(62) });
+    assert.equal(available.available,true);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = originalKey;
+    if (originalModel === undefined) delete process.env.GEMINI_MODEL; else process.env.GEMINI_MODEL = originalModel;
+  }
+});
+test('Nobi Voice reports Gemini quota errors without exposing the API key', async () => {
+  const originalFetch = global.fetch;
+  const originalKey = process.env.GEMINI_API_KEY;
+  try {
+    process.env.GEMINI_API_KEY = 'private-test-key';
+    global.fetch = async () => ({ ok: false, status: 429, json: async () => ({ error: { message: 'quota' } }) });
+    const agent = request.agent(app);
+    const csrf = token(await agent.get('/listings').expect(200));
+    const response = await agent.post('/voice-assistant/chat').set('accept','application/json').send({_csrf:csrf,message:'Find a villa',language:'en-IN'}).expect(429);
+    assert.match(response.body.error,/busy/i);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = originalKey;
+  }
+});
 test('property create, validated image upload, edit without new image and ownership protection', async () => {
   const png = await sharp({create:{width:20,height:20,channels:3,background:'#faf0dd'}}).png().toBuffer();
   let upload = host.post(`/listings?_csrf=${tokenHost}`);
@@ -95,7 +196,7 @@ test('booking rejects past dates, invalid calendar dates, reversed dates, excess
 });
 test('backend pricing ignores submitted total and includes configured fees/tax', async () => {
   const id = await pending(guest,tokenGuest,20,22), booking = await Booking.findById(id); assert.equal(booking.pricing.subtotal,4000); assert.equal(booking.pricing.service,200); assert.equal(booking.pricing.tax,440); assert.equal(booking.pricing.total,4840);
-  const response = await guest.get(`/bookings/${id}`).expect(200); assert.match(response.text,/Demonstration checkout/);
+  const response = await guest.get(`/bookings/${id}`).expect(200); assert.match(response.text,/Simulated checkout/);
   await other.get(`/bookings/${id}`).expect(404); await host.get(`/bookings/${id}`).expect(200);
   await guest.post(`/bookings/${id}/fail`).type('form').send({_csrf:tokenGuest}).expect(409); assert.equal(await Payment.countDocuments({booking:id}),0);
 });
@@ -184,7 +285,7 @@ test('desktop/tablet/mobile browser interactions and screenshots', { timeout: 60
     await page.getByLabel('Username or email',{exact:true}).fill('guest'); await page.getByLabel('Password',{exact:true}).fill(password); await page.getByRole('button',{name:'Log in',exact:true}).click(); await page.waitForURL('**/dashboard');
     await page.goto(base+'/listings'); await page.locator('.categories a').filter({hasText:'Farms'}).click(); await page.waitForFunction(()=>location.search.includes('category=Farms')); assert.ok(await page.locator('.property-card').count()>0);
     await page.locator('.heart').first().click(); await page.locator('.heart[aria-pressed=true]').first().waitFor();
-    await page.getByLabel('Display nightly price after demo tax').check(); assert.match(await page.locator('#tax-caption').textContent(),/includes/);
+    await page.getByLabel('Display nightly price with configured tax').check(); assert.match(await page.locator('#tax-caption').textContent(),/includes/);
     await page.goto(base+`/listings/${listing.id}`); await page.getByLabel('Check-in',{exact:true}).fill(date(60)); await page.getByLabel('Check-out',{exact:true}).fill(date(62)); await page.getByRole('button',{name:'Reserve Now'}).click(); await page.waitForURL(/\/bookings\//); await page.locator('.page-heading .badge').filter({hasText:'Pending approval'}).waitFor();
     await page.reload(); await page.locator('.page-heading .badge').filter({hasText:'Pending approval'}).waitFor();
     assert.deepEqual(errors,[]);
@@ -192,13 +293,116 @@ test('desktop/tablet/mobile browser interactions and screenshots', { timeout: 60
     assert.deepEqual(networkErrors,[]);
   } finally { await browser.close(); }
 });
-test('discovery respects budget and planner edits require ownership', async () => {
+test('Nobi Voice browser controls support speech, playback, fallback and mobile layout', { timeout: 60000 }, async t => {
+  if(process.env.BROWSER_TESTS !== 'true') { t.skip('Set BROWSER_TESTS=true after installing Playwright Chromium.'); return; }
+  const { chromium } = require('@playwright/test');
+  const browser = await chromium.launch({headless:true});
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const page = await browser.newPage({viewport:{width:390,height:844}});
+    await page.addInitScript(() => {
+      window.SpeechRecognition = class {
+        start() {
+          this.onstart?.();
+          setTimeout(() => {
+            this.onresult?.({ resultIndex: 0, results: [{ 0: { transcript: 'Find villas in Coorg' }, isFinal: true }] });
+            this.onend?.();
+          }, 20);
+        }
+        stop() { this.onend?.(); }
+      };
+      Object.defineProperty(window,'SpeechSynthesisUtterance',{
+        configurable:true,
+        value:class {
+          constructor(text) { this.text = text; }
+        }
+      });
+      Object.defineProperty(window,'speechSynthesis',{
+        configurable:true,
+        value:{
+          cancel() { window.__voiceCancelled = true; },
+          speak(utterance) {
+            window.__spoken = utterance.text;
+            utterance.onstart?.();
+            setTimeout(() => utterance.onend?.(), 500);
+          }
+        }
+      });
+    });
+    await page.route('**/voice-assistant/chat', route => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        text: 'I found one stay in Coorg.',
+        properties: [{ id: listing.id, title: listing.title, location: 'Coorg, Karnataka, India', price: 2000, guests: 4, image: '/images/property.svg', url: `/listings/${listing.id}` }],
+        bookings: [],
+        actionUrl: ''
+      })
+    }));
+    await page.goto(base+'/listings');
+    await page.getByRole('button',{name:'Open Nobi Voice'}).click();
+    await page.locator('#nobi-voice-panel').waitFor();
+    await page.getByRole('button',{name:'Start speaking'}).click();
+    await page.waitForFunction(() => window.__spoken === 'I found one stay in Coorg.');
+    assert.equal(await page.locator('.nobi-voice-card').count(),1);
+    await page.locator('#nobi-voice-stop').waitFor();
+    await page.locator('#nobi-voice-stop').click();
+    assert.equal(await page.locator('#nobi-voice-stop').isHidden(),true);
+    const bounds = await page.locator('#nobi-voice-panel').boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390);
+    await page.getByRole('button',{name:'Mute voice'}).click();
+    assert.equal(await page.locator('#nobi-voice-mute').getAttribute('aria-pressed'),'true');
+    await page.locator('#nobi-voice-close').click();
+    assert.equal(await page.locator('#nobi-voice-panel').isHidden(),true);
+
+    const fallback = await browser.newPage({viewport:{width:390,height:844}});
+    await fallback.addInitScript(() => {
+      Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:undefined});
+      Object.defineProperty(window,'webkitSpeechRecognition',{configurable:true,value:undefined});
+    });
+    await fallback.route('**/voice-assistant/chat', route => route.fulfill({
+      status: 503,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'Nobi Voice is not configured.' })
+    }));
+    await fallback.goto(base+'/listings');
+    await fallback.getByRole('button',{name:'Open Nobi Voice'}).click();
+    await fallback.getByRole('button',{name:'Start speaking'}).click();
+    await fallback.getByText(/Speech recognition is unavailable/).waitFor();
+    await fallback.getByLabel('Message Nobi Voice').fill('How can I book a villa?');
+    await fallback.getByRole('button',{name:'Send message'}).click();
+    await fallback.getByText(/Nobi Voice is not configured/).waitFor();
+    await fallback.close();
+
+    const denied = await browser.newPage({viewport:{width:390,height:844}});
+    await denied.addInitScript(() => {
+      Object.defineProperty(window,'SpeechRecognition',{
+        configurable:true,
+        value:class {
+          start() {
+            this.onstart?.();
+            setTimeout(() => this.onerror?.({error:'not-allowed'}),20);
+          }
+          stop() { this.onend?.(); }
+        }
+      });
+    });
+    await denied.goto(base+'/listings');
+    await denied.getByRole('button',{name:'Open Nobi Voice'}).click();
+    await denied.getByRole('button',{name:'Start speaking'}).click();
+    await denied.getByText(/Microphone permission was denied/).waitFor();
+    await denied.close();
+    await page.close();
+  } finally {
+    await browser.close();
+  }
+});
+test('discovery and planner edits require ownership', async () => {
   const [traveler,csrf]=await signIn('guest');
   await traveler.get('/destinations').expect(200);
   await traveler.get('/recent').expect(200);
   await traveler.get('/compare').query({ids:listing.id}).expect(200);
-  const empty=await traveler.get('/surprise?budget=1').expect(200);
-  assert.match(empty.text,/No matching stays/);
+  await traveler.get('/surprise?budget=1').expect(404);
   const response=await traveler.get('/listings').query({q:'Coorg for two people under 2400'}).expect(200);
   assert.match(response.text,/Coorg garden retreat/);
   const plan={_csrf:csrf,destination:'Coorg',start:date(50),end:date(52),budget:6000,expenses:4800,itinerary:'Day one: coffee estate',notes:'Morning arrival'};

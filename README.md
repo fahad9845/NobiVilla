@@ -1,124 +1,149 @@
 # NobiVilla
 
-NobiVilla is an Express/EJS property booking application backed by MongoDB. The supported account roles are **Administrator** and **Customer**. Owner and host portals are intentionally unavailable, and host application/property-management routes are not exposed.
+NobiVilla is a full-stack property booking application built with Express, EJS, and MongoDB. It supports customer bookings, administrator management, and property partner applications.
 
-## Setup
+Checkout is simulated for academic testing. No real payment, refund, or accommodation purchase is processed.
 
-Requires Node.js 20.18 or newer.
+## Features
+
+- Customer registration, login, profile management, and email-based password recovery
+- Property search, destination browsing, filtering, wishlist, recently viewed, and comparison
+- Villa and hotel reservations with unique booking IDs, confirmation, receipts, and cancellation
+- Booking management for customers and administrators
+- Administrator dashboard for properties, customers, bookings, complaints, reviews, offers, and platform settings
+- Property partner registration, application tracking, and password recovery
+- Partner property submission, availability management, and application status
+- Administrator review and approval of partner applications and properties
+- Light and dark mode
+
+## Tech Stack
+
+- Node.js 20.18 or newer
+- Express 5
+- EJS and ejs-mate
+- MongoDB and Mongoose
+- Passport and express-session
+- Joi validation
+- Multer and Sharp for image uploads
+- Nodemailer for email delivery
+- Helmet and express-rate-limit
+- Playwright, Supertest, and Node's test runner
+
+## Installation
 
 ```powershell
-cd "C:\Users\uzaif\OneDrive\Desktop\TEMP\NobiVilla"
+git clone https://github.com/fahad9845/NobiVilla.git
+cd NobiVilla
 npm ci
-Copy-Item .env.example .env # Only for a new checkout.
+Copy-Item .env.example .env
 npm run check
 npm test
 npm start
 ```
 
-Use a MongoDB replica set because booking confirmation uses transactions. Configure `MONGODB_URI`, `SESSION_SECRET`, `APP_URL`, and SMTP values in `.env`. Never commit `.env`, backups, private mail, or uploads.
+The application listens on `http://localhost:8080` by default. MongoDB must be available and configured as a replica set because booking confirmation uses transactions.
 
-## Roles and routes
+## Environment Variables
 
-- `/signup` and `/login` are customer-only.
-- `/admin/login` and `/admin/dashboard` are administrator-only.
-- `/admin/villas`, `/admin/villas/new`, and `/admin/villas/:id/edit` manage the villa catalog.
-- `/owner/*`, `/host/*`, `/become-host`, and host application routes return 404.
-- Public navigation exposes customer features and the administrator login only.
-- Existing properties, images, bookings, accounts, reviews, and complaints are retained.
-
-The administrator dashboard includes villas, bookings, customers, revenue, offers/coupons, reviews, complaints, notifications, activity logs, platform settings, profile, password, security, and email settings.
-
-## Customer workflows
-
-Customers can register and log in without email verification, browse/search properties, compare and save stays, manage profiles and passwords, create and cancel bookings, view receipts, submit complaints, and use password recovery. Existing unverified customer accounts remain usable.
-
-Booking prices are calculated server-side. Availability and overlapping reservations are checked transactionally. Booking references are unique and repeat submissions are idempotent. Checkout remains demonstration-only: no real payment or refund is processed.
-
-Email delivery failures do not prevent bookings. Password recovery still uses secure expiring hashed tokens and SMTP or the private local email outbox.
-
-## Administrator workflows
-
-Administrators can add/edit/archive villas, publish villas directly, moderate villa status, manage customer suspension, approve/reject/cancel bookings, set villa discounts and coupon codes, moderate reviews, handle complaints, inspect revenue/payment records, export bookings, manage platform details, review activity, update profile/password, revoke sessions, and test SMTP.
-
-New villa forms include address, pricing, additional charges, guest and room capacity, check-in/out times, amenities, house rules, cancellation policy, multiple image uploads, cover selection, preview and removal.
-
-## Database migration
-
-Before applying a migration, run:
-
-```powershell
-npm run backup
-npm run migrate
-```
-
-The migration creates a verified BSON/gzip backup, converts legacy `owner`/`superadmin` records to `admin`, converts legacy `host` records to `user`, removes the obsolete single-owner index, fills defaults, and creates/repairs indexes. It does not delete records or reset passwords. Existing property ownership references and booking history remain intact.
-
-The migration is also safe to rerun. Legacy owner/host source files are retained but their routes remain unavailable.
-
-Pre-existing duplicate email groups are preserved without rewriting account identities; their unique user index is not recreated until duplicates are resolved by an operator. To provision one administrator from an existing unique customer account:
-
-```powershell
-$env:ADMIN_EMAIL = 'unique-existing-customer@example.com'
-npm run admin:grant
-```
-
-The command verifies a single match and creates a backup before changing the role.
-
-## Configuration
+Copy `.env.example` to `.env` and replace placeholders with environment-specific values:
 
 | Variable | Purpose |
 | --- | --- |
 | `NODE_ENV` | `development`, `test`, or `production` |
-| `MONGODB_URI` | Replica-set MongoDB URI |
-| `PORT`, `APP_URL` | Listener port and canonical origin |
-| `SESSION_SECRET` | Stable random secret; at least 32 characters in production |
-| `TRUST_PROXY_HOPS` | Exact trusted reverse-proxy hop count |
-| `DEMO_TAX_RATE`, `SERVICE_FEE_RATE` | Demonstration fractions from 0 to 1 |
-| `CLOUDINARY_*` | Optional Cloudinary image storage |
-| `ALLOW_LOCAL_UPLOADS` | Explicit production permission for local uploads |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | SMTP server and TLS mode |
-| `SMTP_USER`, `SMTP_PASS` | SMTP credentials; an App Password is required for Gmail |
+| `PORT` | Application listen port |
+| `APP_URL` | Public application origin |
+| `MONGODB_URI` | MongoDB connection URI |
+| `SESSION_SECRET` | Long random session secret |
+| `TRUST_PROXY_HOPS` | Trusted reverse-proxy hop count |
+| `DEMO_TAX_RATE` | Configurable test tax fraction |
+| `SERVICE_FEE_RATE` | Configurable service fee fraction |
+| `LISTING_MODERATION` | Enable listing moderation |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Optional Cloudinary image storage |
+| `ALLOW_LOCAL_UPLOADS` | Allow local image storage in production |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | SMTP server settings |
+| `SMTP_USER`, `SMTP_PASS` | SMTP credentials |
 | `MAIL_FROM_NAME`, `MAIL_FROM_EMAIL` | Sender identity |
-| `LOCAL_EMAIL_OUTBOX` | Private development/test mail files; never enabled in production |
+| `LOCAL_EMAIL_OUTBOX` | Private local email files for development or tests |
 | `BACKUP_DIR` | Private backup destination |
-| `ENABLE_ADMIN_PORTAL` | Administrator portal switch; defaults to enabled unless set to `false` |
-| `ADMIN_SEED_PASSWORD`, `CUSTOMER_SEED_PASSWORD` | Development-only seed passwords |
+| `ENABLE_ADMIN_PORTAL` | Enable the administrator portal |
 
-For Gmail STARTTLS use port 587 with `SMTP_SECURE=false`. For implicit TLS use port 465 with `SMTP_SECURE=true`. Never use a normal account password as `SMTP_PASS`.
+Never commit `.env`, credentials, private email output, uploads, or backups.
 
-## Development accounts
+## Project Structure
 
-```powershell
-$env:NODE_ENV = 'development'
-npm run portals:seed
+```text
+NobiVilla/
+├── controllers/     Request and business logic
+├── init/            Database seed entry point
+├── models/          Mongoose models
+├── public/          Browser CSS, JavaScript, and images
+├── routes/          Express routes
+├── scripts/         Maintenance and operator commands
+├── tests/           Integration and browser tests
+├── utils/           Shared helpers
+└── views/           EJS templates and layouts
 ```
 
-The seed adds only `nobiadmin` and `nobicustomer` and preserves existing records/passwords. Configure the two 10-character passwords in ignored `.env.portals.local`.
+## Application Workflow
 
-For a configured database with an existing customer account:
+1. Customers register, search properties, select dates and guests, and submit a booking.
+2. Administrators review bookings and manage properties, customers, reviews, complaints, offers, and platform settings.
+3. Property partners register and submit an application.
+4. Administrators approve or reject partner applications and submitted properties.
+5. Approved partners manage their property details and availability from the partner dashboard.
 
-```powershell
-$env:ADMIN_EMAIL = 'unique-existing-customer@example.com'
-npm run admin:grant
-```
+## Deployment
 
-To recover only an existing administrator password:
+Use a production MongoDB replica set with an explicit-host `mongodb://` URI, HTTPS, a stable session secret of at least 32 characters, durable image storage, SMTP configuration, and protected backups.
 
-```powershell
-$env:ADMIN_RECOVERY_USERNAME = 'nobiadmin'
-$env:ADMIN_RECOVERY_PASSWORD = 'A-new-private-password'
-npm run admin:recover
-```
-
-## Tests and checks
+Before deployment:
 
 ```powershell
+npm ci
 npm run check
 npm test
+npm run backup
+npm run migrate
+npm start
 ```
 
-Tests use isolated MongoDB replica sets and do not modify the configured database. `npm run check` validates JavaScript syntax and compiles EJS templates.
+Run migrations only after a verified backup. Configure Cloudinary or explicitly permit local uploads, and ensure the application origin is set in `APP_URL`. Real payment processing and refunds are not implemented.
 
-## Deployment limits
+## Nobi Voice
 
-Use HTTPS, a stable session secret, protected backups, durable image storage, and a production MongoDB replica set. Real payment processing, refunds, and fraud-case management are not implemented. The application does not claim a production payment or legal certification.
+Nobi Voice adds browser speech recognition, Gemini-assisted property discovery, speech playback, and a text fallback. It can search approved database listings and read only the authenticated customer's own bookings. It never creates or cancels reservations; those actions remain in the existing booking confirmation and cancellation screens.
+
+Configure these server-side variables:
+
+```text
+GEMINI_API_KEY=your_gemini_api_key
+GEMINI_MODEL=gemini-2.5-flash
+```
+
+Create a free Gemini API key in Google AI Studio, then add it to the server environment or ignored `.env` file. Never expose the key in browser code or commit it to Git. On Render, add both variables under Environment and redeploy. The default model is `gemini-2.5-flash`; change `GEMINI_MODEL` only to a model available to the configured API key.
+
+The assistant uses the browser Web Speech API and SpeechSynthesis API. Microphone access begins only after the customer taps **Speak**. English is the default; Hindi and Kannada are offered where the browser supports them. Text input remains available when speech recognition or a selected language is unavailable.
+
+## Contributors
+
+- Uzaif Shaikh — [@fahad9845](https://github.com/fahad9845)
+
+## Nobi Voice real-time conversations
+
+Nobi Voice uses the official `@google/genai` SDK through a same-origin backend WebSocket proxy. Set the existing `GEMINI_API_KEY` on the server and `GEMINI_LIVE_MODEL=gemini-2.5-flash-native-audio-preview-12-2025`. Google lists this native audio model with free input/output in its [pricing documentation](https://ai.google.dev/gemini-api/docs/pricing) and [model documentation](https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash-native-audio-preview-12-2025), reviewed December 11, 2026. The configurable allowlist also includes `gemini-3.1-flash-live-preview` and `gemini-3.8-live`, listed as free-tier eligible on that date. Availability and quotas can change; recheck these links before deployment. There is no model switching or paid-service retry.
+
+**Use a project on Google's free billing tier, with billing disabled.** Model eligibility alone cannot guarantee free usage for a billing-enabled API key, and the SDK cannot determine the project's billing tier. The existing browser speech/text fallback retains its existing `GEMINI_MODEL` configuration; verify that model's free-tier eligibility too. Fallback is chosen explicitly using Browser voice or text after a Live failure.
+
+Run `npm install` then `npm start`. On Render, use the existing Node web service, set `APP_URL` to its exact public HTTPS origin, and configure the environment variables from `.env.example`. The same HTTP port serves `/voice-assistant/live` upgrades as WSS. No extra port, frontend API key, or build step is needed. HTTPS (or localhost) is required for microphone access. Multiple instances require sticky routing between the session-ticket POST and WebSocket upgrade; use one instance for the current in-memory limiter, or add a shared ticket/connection store before scaling.
+
+Start Conversation requests microphone permission and streams mono PCM16 at 16 kHz through an AudioWorklet. Gemini returns native PCM audio; automatic server VAD detects turn endings and interruptions. An interruption immediately discards scheduled playback. The microphone remains active across follow-ups; Mute mic, speaker mute, End Conversation, closing the popup, and leaving the page release or control the relevant resources. Text input works within a Live session, and the existing browser voice/text flow remains available outside one. Session resumption handles up to two upstream reconnects when Gemini supplies a resume handle; other failures end safely and offer fallback.
+
+Defaults: two concurrent conversations per process, one per browser session, four session-ticket requests/minute/IP, 15-second single-use cookie-bound tickets, five-minute conversations (maximum ten), 60-second idle timeout, 12 text messages/minute, 30 tool calls/session, bounded audio frame size/rate and output buffering. Set `GEMINI_LIVE_ENABLED=false` to disable Live. Quota/connection failures show a safe message and stop capture; they do not select another service.
+
+Only validated, read-only approved-property search, availability and help tools are exposed. No database writes, private customer records, arbitrary Mongo queries, booking/cancellation operations or administrator actions are available to Live. Customers confirm actions on the existing booking pages. Availability remains subject to the booking flow's final validation. Property cards come directly from database results. Text is redacted before sending; raw live audio cannot be reliably redacted before external processing, so the UI explicitly asks customers not to disclose passwords, payments or personal information. NobiVilla does not persist recordings/transcripts; Google's free-tier processing terms apply.
+
+Validation: `npm test`, `npm run check`, and `node --test tests/voice-live.test.js`. For a real microphone acceptance check on HTTPS: start and allow access; ask for a destination, then budget/guests/amenities; check dates and compare returned properties; interrupt a spoken reply; verify queued audio stops and follow-ups retain context; test Hindi/Kannada; mute each audio direction; deny microphone permission; disconnect networking; end/close/navigate and verify the browser microphone indicator clears. Quota and connection failures are covered using a fake SDK transport so tests do not consume paid services or depend on Google availability.
+
+Additional checks: `npm run voice:check` checks model metadata without generating content or printing secrets. `npm run test:voice-browser` runs Chromium with a generated MediaStream through the actual AudioWorklet and local WebSocket proxy; Google responses and permission errors are simulated. It verifies follow-ups, interruption events, audio capture, mute/end cleanup, quota handling and mobile light/dark layouts. This is not a substitute for a physical microphone / real Gemini audio acceptance test.
+
+An opt-in provider smoke test is available with `node scripts/test-live-connection.js`. It sends two short synthetic text turns and checks for native audio output; it consumes the configured Google project's quota. Ensure the project is on the free billing tier first. During implementation this passed with the configured key (two completed turns, 67,200 bytes of native audio). Physical-microphone acoustics and spoken multilingual quality still require manual device testing.

@@ -7,7 +7,7 @@
   const upcomingBookings = bookings.filter(b => b.status === 'confirmed');
   const otherBookings = bookings.filter(b => !['submitted', 'confirmed'].includes(b.status));
   const verifiedRevenue = bookings.filter(b => b.paid && ['confirmed', 'completed'].includes(b.status)).reduce((n, b) => n + (b.hostEarnings ?? b.pricing?.total ?? 0), 0);
-  const completedDemoValue = bookings.filter(b => b.status === 'completed').reduce((n, b) => n + (b.hostEarnings ?? b.pricing?.total ?? 0), 0);
+  const completedStayValue = bookings.filter(b => b.status === 'completed').reduce((n, b) => n + (b.hostEarnings ?? b.pricing?.total ?? 0), 0);
 %>
 <section class="page-heading row-between">
   <div>
@@ -34,7 +34,7 @@
   <div class="panel"><strong><%= requestBookings.length %></strong><span>Booking requests</span></div>
   <div class="panel"><strong><%= upcomingBookings.length %></strong><span>Confirmed stays</span></div>
   <div class="panel"><strong><%= money(verifiedRevenue) %></strong><span>Verified host earnings</span></div>
-  <div class="panel"><strong><%= money(completedDemoValue) %></strong><span>Completed demo stay value</span></div>
+  <div class="panel"><strong><%= money(completedStayValue) %></strong><span>Completed stay value</span></div>
 </div>
 
 <h2>My Properties — Approved (<%= approvedListings.length %>)</h2>

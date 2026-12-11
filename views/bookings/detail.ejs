@@ -13,10 +13,10 @@
     <p><%= booking.location %></p>
     <p><strong><%= date(booking.checkIn) %> → <%= date(booking.checkOut) %></strong></p>
     <p><%= booking.guests %> guests · <%= booking.pricing.nights %> nights</p>
-    <div class="notice">Demonstration checkout. No real payment has been processed. This receipt is not proof of payment for accommodation.</div>
+    <div class="notice">Simulated checkout. No real payment has been processed. This receipt is not proof of payment for accommodation.</div>
     <p>Check-in and cancellation cutoff: 00:00 UTC on the check-in date.</p>
     <a href="/cancellation">Cancellation Policy</a>
-    <% if (payment) { %><p>Demo transaction: <%= payment.id %> · <%= payment.status %></p><% } %>
+    <% if (payment) { %><p>Simulated transaction: <%= payment.id %> · <%= payment.status %></p><% } %>
     <div class="actions no-print">
       <a class="button secondary" href="/listings/<%= booking.listing %>">View property</a>
       <a class="button secondary" href="/bookings/<%= booking.id %>/receipt">Download receipt</a>
@@ -34,15 +34,15 @@
       <dt>Cleaning fee</dt><dd><%= money(booking.pricing.cleaning) %></dd>
       <dt>Additional charges</dt><dd><%= money(booking.pricing.additionalCharges || 0) %></dd>
       <dt>Service fee (<%= booking.pricing.serviceRate * 100 %>%)</dt><dd><%= money(booking.pricing.service) %></dd>
-      <dt>Demo tax (<%= booking.pricing.taxRate * 100 %>%)</dt><dd><%= money(booking.pricing.tax) %></dd>
+      <dt>Configured tax (<%= booking.pricing.taxRate * 100 %>%)</dt><dd><%= money(booking.pricing.tax) %></dd>
       <% if (booking.couponCode) { %><dt>Coupon <%= booking.couponCode %></dt><dd>−<%= money(booking.pricing.couponDiscount) %></dd><% } %>
       <dt><strong>Total (INR)</strong></dt><dd><strong><%= money(booking.pricing.total) %></strong></dd>
     </dl>
-    <p class="caption">Demo tax is configurable and is not a statement of applicable statutory tax.</p>
+    <p class="caption">The configured tax is for testing and is not a statement of applicable statutory tax.</p>
     <% if (mine && booking.status === 'pending' && booking.autoConfirmEligible) { %>
       <form method="post" action="/bookings/<%= booking.id %>/confirm">
         <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-        <button class="full">Confirm demo booking</button>
+        <button class="full">Confirm booking</button>
       </form>
       <p class="caption">No real payment is processed. Dates are reserved only after availability is checked.</p>
     <% } %>
