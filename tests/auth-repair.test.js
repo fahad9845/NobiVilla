@@ -306,15 +306,18 @@ test('mobile bottom navigation, voice button, themes, and desktop layout across 
       const navInfo = await page.locator('.bottom-links').evaluate(el => {
         const rect = el.getBoundingClientRect();
         const links = [...el.querySelectorAll('a')].map(a => ({
+          label: a.getAttribute('aria-label'),
           text: a.textContent.trim(),
           active: a.classList.contains('active'),
-          current: a.getAttribute('aria-current')
+          current: a.getAttribute('aria-current'),
+          h: a.getBoundingClientRect().height
         }));
         return { display: getComputedStyle(el).display, height: rect.height, links };
       });
       assert.equal(navInfo.display, 'grid');
-      assert.ok(navInfo.height >= 56, `Bottom nav height ${navInfo.height} < 56`);
-      assert.deepEqual(navInfo.links.map(l => l.text), ['Explore', 'Wishlist', 'Trips', 'Profile']);
+      assert.ok(navInfo.height >= 54, `Bottom nav height ${navInfo.height} < 54`);
+      assert.deepEqual(navInfo.links.map(l => l.label), ['Explore', 'Wishlist', 'Trips', 'Profile']);
+      assert.ok(navInfo.links.every(l => l.text === '' && l.h >= 44));
       assert.equal(navInfo.links[0].active, true);
       assert.equal(navInfo.links[0].current, 'page');
 
@@ -324,12 +327,9 @@ test('mobile bottom navigation, voice button, themes, and desktop layout across 
       assert.equal(Math.round(voiceBox.height), 48, `Mobile voice button height ${voiceBox.height}`);
       assert.ok(navBox.y - (voiceBox.y + voiceBox.height) >= 16, `Gap above bottom nav ${navBox.y - (voiceBox.y + voiceBox.height)} < 16`);
       const svgCheck = await page.locator('.bottom-links svg').evaluateAll(els => els.map(s => ({ w: Math.round(s.getBoundingClientRect().width), h: Math.round(s.getBoundingClientRect().height), fill: getComputedStyle(s).fill })));
-      assert.ok(svgCheck.every(s => s.w >= 22 && s.w <= 24 && s.h >= 22 && s.h <= 24 && s.fill === 'none'));
-      const linkLayout = await page.locator('.bottom-links a').evaluateAll(els => els.map(a => {
-        const cs = getComputedStyle(a);
-        return { dir: cs.flexDirection, gap: cs.gap, fontSize: cs.fontSize, dec: cs.textDecorationLine };
-      }));
-      assert.ok(linkLayout.every(l => l.dir === 'column' && l.gap === '3px' && l.fontSize === '10px' && l.dec === 'none'));
+      assert.ok(svgCheck.every(s => s.w === 24 && s.h === 24 && s.fill === 'none'));
+      const linkLayout = await page.locator('.bottom-links a').evaluateAll(els => els.map(a => getComputedStyle(a).textDecorationLine));
+      assert.ok(linkLayout.every(dec => dec === 'none'));
 
       // Bottom navigation stays fixed at the bottom while scrolling
       await page.evaluate(() => window.scrollTo(0, 600));
