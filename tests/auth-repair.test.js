@@ -313,7 +313,7 @@ test('mobile bottom navigation, voice button, themes, and desktop layout across 
         return { display: getComputedStyle(el).display, height: rect.height, links };
       });
       assert.equal(navInfo.display, 'grid');
-      assert.ok(navInfo.height >= 64, `Bottom nav height ${navInfo.height} < 64`);
+      assert.ok(navInfo.height >= 56, `Bottom nav height ${navInfo.height} < 56`);
       assert.deepEqual(navInfo.links.map(l => l.text), ['Explore', 'Wishlist', 'Trips', 'Profile']);
       assert.equal(navInfo.links[0].active, true);
       assert.equal(navInfo.links[0].current, 'page');
@@ -324,12 +324,12 @@ test('mobile bottom navigation, voice button, themes, and desktop layout across 
       assert.equal(Math.round(voiceBox.height), 48, `Mobile voice button height ${voiceBox.height}`);
       assert.ok(navBox.y - (voiceBox.y + voiceBox.height) >= 16, `Gap above bottom nav ${navBox.y - (voiceBox.y + voiceBox.height)} < 16`);
       const svgCheck = await page.locator('.bottom-links svg').evaluateAll(els => els.map(s => ({ w: Math.round(s.getBoundingClientRect().width), h: Math.round(s.getBoundingClientRect().height), fill: getComputedStyle(s).fill })));
-      assert.ok(svgCheck.every(s => s.w === 24 && s.h === 24 && s.fill === 'none'));
+      assert.ok(svgCheck.every(s => s.w >= 22 && s.w <= 24 && s.h >= 22 && s.h <= 24 && s.fill === 'none'));
       const linkLayout = await page.locator('.bottom-links a').evaluateAll(els => els.map(a => {
         const cs = getComputedStyle(a);
         return { dir: cs.flexDirection, gap: cs.gap, fontSize: cs.fontSize, dec: cs.textDecorationLine };
       }));
-      assert.ok(linkLayout.every(l => l.dir === 'column' && l.gap === '4px' && l.fontSize === '11px' && l.dec === 'none'));
+      assert.ok(linkLayout.every(l => l.dir === 'column' && l.gap === '3px' && l.fontSize === '10px' && l.dec === 'none'));
 
       // Bottom navigation stays fixed at the bottom while scrolling
       await page.evaluate(() => window.scrollTo(0, 600));

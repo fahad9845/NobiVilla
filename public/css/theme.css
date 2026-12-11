@@ -79,11 +79,12 @@ button[data-loading="true"]::after{content:"";display:inline-block;width:12px;he
   .flash-stack{margin:8px 0}
   .flash-notice{width:100%}
   #toast{bottom:calc(82px + env(safe-area-inset-bottom,0px));width:calc(100% - 28px);max-width:none}
-  .bottom-links{position:fixed;bottom:0;left:0;right:0;z-index:30;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:center;gap:4px;min-height:64px;padding:4px 8px env(safe-area-inset-bottom,0px);background:var(--surface);border-top:1px solid var(--line);box-shadow:0 -4px 18px rgba(18,55,42,.08)}
+  .bottom-links{position:fixed;bottom:0;left:0;right:0;z-index:30;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:center;gap:2px;min-height:58px;padding:4px 6px env(safe-area-inset-bottom,0px);background:var(--surface);border-top:1px solid var(--line);box-shadow:0 -4px 16px rgba(18,55,42,.08)}
   body:has(.admin-sidebar) .bottom-links{display:none}
-  .bottom-links a,.bottom-links a:hover,.bottom-links a:active,.bottom-links a:focus,.bottom-links a:visited{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:48px;padding:4px 2px;border-radius:12px;text-decoration:none;font-size:11px;font-weight:600;line-height:1;color:var(--muted);transition:background-color .15s,color .15s}
-  .bottom-links .nav-ico{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;transition:color .15s}
-  .bottom-links svg{display:block;width:24px;height:24px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .bottom-links a,.bottom-links a:hover,.bottom-links a:active,.bottom-links a:focus,.bottom-links a:visited{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:44px;padding:4px 2px;border-radius:10px;text-decoration:none!important;font-size:10px;font-weight:600;line-height:1;letter-spacing:.01em;color:var(--muted);transition:background-color .15s,color .15s}
+  .bottom-links a span{text-decoration:none!important}
+  .bottom-links .nav-ico{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;transition:color .15s}
+  .bottom-links svg{display:block;width:22px;height:22px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
   .bottom-links a.active,.bottom-links a.active:hover,.bottom-links a.active:visited{background:#e3efe7;color:#12372a}
   .bottom-links a.active .nav-ico{background:transparent;color:#12372a}
   .bottom-links a:hover{color:var(--ink)}
