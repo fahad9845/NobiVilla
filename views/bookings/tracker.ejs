@@ -1,0 +1,59 @@
+<%
+  const statusLabels = {
+    pending: 'Pending Confirmation',
+    submitted: 'Pending Confirmation',
+    confirmed: 'Confirmed',
+    'checked-in': 'Checked In',
+    completed: 'Completed',
+    rejected: 'Rejected',
+    cancelled: 'Cancelled'
+  };
+  const terminal = ['rejected', 'cancelled'].includes(booking.status);
+  const stages = ['Booking Requested', 'Pending Confirmation', 'Confirmed', 'Checked In', 'Completed'];
+  const stageIndex = booking.status === 'submitted' || booking.status === 'pending' ? 1
+    : booking.status === 'confirmed' ? 2
+      : booking.status === 'checked-in' ? 3
+        : booking.status === 'completed' ? 4 : -1;
+  const events = booking.history?.length ? booking.history : [{ status: booking.status, reason: 'Existing booking record', at: booking.createdAt }];
+  const cancellable = ['submitted', 'pending', 'confirmed'].includes(booking.status) && booking.checkIn > new Date();
+  const total = booking.pricing?.total ?? booking.totalAmount ?? 0;
+%>
+<section class="panel booking-tracker" aria-labelledby="booking-tracker-title">
+  <div class="booking-tracker-heading">
+    <% if(property?.image?.url){ %><img src="<%= property.image.url %>" alt="<%= booking.title||'Property' %>"><% } %>
+    <div><p class="overline">BOOKING TRACKER</p><h2 id="booking-tracker-title"><%= booking.title||'Your stay' %></h2>
+      <p>Booking ID <strong><%= booking.reference||booking.bookingId||booking.id %></strong> · <span class="booking-status status-<%= booking.status %>"><%= statusLabels[booking.status]||booking.status %></span></p>
+    </div>
+  </div>
+  <dl class="booking-tracker-summary">
+    <div><dt>Booking amount</dt><dd><%= money(total) %></dd></div>
+    <div><dt>Guest details</dt><dd><%= customer?.displayName||customer?.username||booking.name||'Account holder' %> · <%= booking.guests %> guests</dd></div>
+    <div><dt>Check-in</dt><dd><%= date(booking.checkIn) %></dd></div>
+    <div><dt>Check-out</dt><dd><%= date(booking.checkOut) %></dd></div>
+    <% if(customer?.email||booking.email){ %><div><dt>Contact email</dt><dd><%= customer?.email||booking.email %></dd></div><% } %>
+    <% if(customer?.phone||booking.phone){ %><div><dt>Contact phone</dt><dd><%= customer?.phone||booking.phone %></dd></div><% } %>
+    <div><dt>Last updated</dt><dd><%= date(booking.updatedAt||booking.createdAt) %></dd></div>
+  </dl>
+  <% if(terminal){ %>
+    <p class="booking-terminal status-<%= booking.status %>"><strong><%= statusLabels[booking.status] %></strong><% if(booking.reason){ %> · <%= booking.reason %><% } %></p>
+  <% } else { %>
+    <ol class="booking-progress" aria-label="Booking status progress">
+      <% stages.forEach((stage,index)=>{ const state=index<stageIndex?'complete':index===stageIndex?'current':'future'; %>
+        <li class="<%= state %>"><span aria-hidden="true"><%= state==='complete'?'✓':index+1 %></span><strong><%= stage %></strong></li>
+      <% }) %>
+    </ol>
+  <% } %>
+  <h3>Status history</h3>
+  <ol class="booking-history">
+    <% for(const event of events){ %><li><strong><%= event.previousStatus?(statusLabels[event.previousStatus]||event.previousStatus)+' → ':'' %><%= statusLabels[event.status]||event.status %></strong><span><%= date(event.at) %><% if(event.actor){ %> · <%= event.actor.displayName||event.actor.username||'Account user' %><% }else{ %> · System<% } %><% if(event.reason){ %> · <%= event.reason %><% } %></span></li><% } %>
+  </ol>
+  <p class="booking-cancellation-state"><strong>Cancellation:</strong> <%= cancellable?'Eligible before check-in (00:00 UTC).':'Not eligible for cancellation.' %></p>
+  <% if(showCancel&&cancellable){ %>
+    <div class="notice"><strong>Cancellation policy:</strong> <%= property?.cancellationPolicy||'No real payment was collected for this demo booking, so no refund is due or being processed.' %><br>No refund will be reported as processed.</div>
+    <form method="post" action="/bookings/<%= booking.id %>/cancel" data-confirm="Cancel this booking? Review the cancellation policy above before continuing.">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <label>Cancellation reason<textarea name="reason" maxlength="500" required></textarea></label>
+      <button class="danger">Cancel Booking</button>
+    </form>
+  <% } %>
+</section>

@@ -332,12 +332,15 @@ exports.resubmitApplication = async (req, res, next) => {
 };
 
 exports.dashboard = async (req, res) => {
+  await require('../utils/booking-maintenance').completeStays();
   const section = ['overview', 'properties', 'bookings', 'availability', 'notifications', 'profile', 'password', 'application-status'].includes(req.query.section)
     ? req.query.section
     : 'overview';
   const [listings, bookings, notifications] = await Promise.all([
     Listing.find({ owner: req.user._id }).sort({ createdAt: -1 }),
-    Booking.find({ host: req.user._id }).sort({ createdAt: -1 }).populate('listing', 'title location image'),
+    Booking.find({ host: req.user._id }).sort({ createdAt: -1 })
+      .populate('listing', 'title location image')
+      .populate('user', 'username displayName email phone'),
     Notification.find({ user: req.user._id }).sort({ createdAt: -1 }).limit(50)
   ]);
   const approved = listings.filter(item => item.status === 'approved');
@@ -345,6 +348,10 @@ exports.dashboard = async (req, res) => {
   const rejected = listings.filter(item => ['rejected', 'suspended', 'unpublished', 'archived'].includes(item.status));
   const upcoming = bookings.filter(item => item.status === 'confirmed' && item.checkIn >= new Date());
   const confirmed = bookings.filter(item => item.status === 'confirmed');
+  const bookingPending = bookings.filter(item => ['pending', 'submitted'].includes(item.status));
+  const bookingRejected = bookings.filter(item => item.status === 'rejected');
+  const bookingCancelled = bookings.filter(item => item.status === 'cancelled');
+  const bookingCompleted = bookings.filter(item => item.status === 'completed');
   res.render('partners/dashboard', {
     section,
     application: req.partnerApplication,
@@ -357,6 +364,10 @@ exports.dashboard = async (req, res) => {
       pending: pending.length,
       rejected: rejected.length,
       reservations: bookings.length,
+      bookingPending: bookingPending.length,
+      bookingRejected: bookingRejected.length,
+      bookingCancelled: bookingCancelled.length,
+      bookingCompleted: bookingCompleted.length,
       upcoming: upcoming.length,
       confirmed: confirmed.length
     },

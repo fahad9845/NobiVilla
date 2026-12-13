@@ -51,7 +51,7 @@ test('customer email login, duplicate booking requests, and restricted administr
  await User.register(new User({username:'administrator',email:'administrator@example.test',role:'admin'}),'Customer-test!');
  const administrator=await login('administrator','/admin/login','Customer-test!');
  await administrator.agent.get(results[0].headers.location).expect(200);
- await agent.post(results[0].headers.location+'/cancel').send({_csrf:token}).expect(302);
+ await agent.post(results[0].headers.location+'/cancel').send({_csrf:token,reason:'Plans changed'}).expect(302);
  const retry=await agent.post(`/listings/${listing.id}/book`).send(body).expect(302);assert.notEqual(retry.headers.location,results[0].headers.location);
 });
 test('catalog migration preserves explicit approvals and quarantines unverified legacy entries',async()=>{

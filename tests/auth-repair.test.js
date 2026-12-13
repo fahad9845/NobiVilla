@@ -240,7 +240,10 @@ test('Brevo HTTPS email delivery, verification, booking confirmation details, an
       action: 'approve'
     }).expect(302);
 
-    const mailCall = requests.find(r => r.url.endsWith('/v3/smtp/email'));
+    const requestMail = requests.find(r => r.url.endsWith('/v3/smtp/email') && r.body.subject.includes('request submitted'));
+    assert.ok(requestMail);
+    assert.ok(!requestMail.body.textContent.includes('is confirmed'));
+    const mailCall = requests.find(r => r.url.endsWith('/v3/smtp/email') && r.body.subject.includes('booking confirmation'));
     assert.ok(mailCall);
     assert.equal(mailCall.headers['api-key'], 'xkeysib-test-key');
     assert.equal(mailCall.body.sender.email, 'noreply@nobivilla.test');
@@ -253,6 +256,7 @@ test('Brevo HTTPS email delivery, verification, booking confirmation details, an
     assert.ok(mailCall.body.textContent.includes('Unverified Customer'));
     assert.ok(mailCall.body.textContent.includes(date(40)));
     assert.ok(mailCall.body.textContent.includes(date(42)));
+    await adminAgent.get(`/bookings/${bookingId}`).expect(200);
 
     // Booking still succeeds and never duplicates if Brevo fails
     failSend = true;
@@ -264,13 +268,13 @@ test('Brevo HTTPS email delivery, verification, booking confirmation details, an
     }).expect(302);
     const bookingPath2 = bookingRes2.headers.location;
     const bookingId2 = bookingPath2.split('/').pop();
-    await adminAgent.post(`/admin/action/bookings/${bookingId2}`).type('form').send({
+    const approvalResponse = await adminAgent.post(`/admin/action/bookings/${bookingId2}`).type('form').send({
       _csrf: csrf(await adminAgent.get('/admin/dashboard?section=bookings')),
       action: 'approve'
     }).expect(302);
     const saved2 = await Booking.findById(bookingId2);
     assert.equal(saved2.status, 'confirmed');
-    const detailPage = await adminAgent.get('/admin/dashboard?section=bookings').expect(200);
+    const detailPage = await adminAgent.get(approvalResponse.headers.location).expect(200);
     assert.match(detailPage.text, /confirmation email could not be sent/);
   } finally {
     global.fetch = originalFetch;

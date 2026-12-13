@@ -3,6 +3,7 @@ const controller = require('../controllers/partners');
 const { isloggedIn, validateCsrf } = require('../middleware');
 const { upload } = require('../utils/uploads');
 const users = require('../controllers/users');
+const bookings = require('../controllers/booking');
 
 const {
   partnerAccount,
@@ -29,6 +30,10 @@ router.get('/partner/reset-password', controller.renderResetPassword);
 router.post('/partner/reset-password', users.reset);
 
 router.get('/partner/dashboard', partnerAccount, approvedPartnerApplication, controller.dashboard);
+router.post('/partner/bookings/:bookingId/approve', partnerAccount, approvedPartnerApplication, bookings.confirm);
+router.post('/partner/bookings/:bookingId/reject', partnerAccount, approvedPartnerApplication, bookings.reject);
+router.post('/partner/bookings/:bookingId/cancel', partnerAccount, approvedPartnerApplication, bookings.cancel);
+router.post('/partner/bookings/:bookingId/check-in', partnerAccount, approvedPartnerApplication, bookings.checkIn);
 router.get('/partner/properties/new', partnerAccount, approvedPartnerApplication, controller.renderPropertyForm);
 router.post('/partner/properties/new', partnerAccount, approvedPartnerApplication, upload, validateCsrf, controller.saveProperty);
 router.get('/partner/properties/:id/edit', partnerAccount, approvedPartnerApplication, partnerProperty, controller.renderPropertyForm);

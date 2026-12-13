@@ -26,6 +26,8 @@ const sections = {
   bookings: ['Bookings'],
   pending: ['Pending bookings'],
   confirmed: ['Confirmed bookings'],
+  'checked-in': ['Checked-in bookings'],
+  rejected: ['Rejected bookings'],
   cancelled: ['Cancelled bookings'],
   completed: ['Completed bookings'],
   customers: ['Customers'],
@@ -85,6 +87,7 @@ router.post('/admin/login', async (req, res, next) => {
 });
 
 router.get(['/admin', '/admin/dashboard'], administrator, async (req, res) => {
+  await require('../utils/booking-maintenance').completeStays();
   const section = Object.hasOwn(sections, req.query.section) ? req.query.section : 'overview';
   const q = String(req.query.q || '').trim().slice(0, 100);
   const regex = new RegExp(escapeRegex(q), 'i');
@@ -112,6 +115,7 @@ router.get(['/admin', '/admin/dashboard'], administrator, async (req, res) => {
       ['Bookings', Booking, {}],
       ['Pending bookings', Booking, { status: { $in: ['pending', 'submitted'] } }],
       ['Confirmed bookings', Booking, { status: 'confirmed' }],
+      ['Rejected bookings', Booking, { status: 'rejected' }],
       ['Cancelled bookings', Booking, { status: { $in: ['cancelled', 'Cancelled'] } }],
       ['Completed bookings', Booking, { status: 'completed' }],
       ['Open complaints', Complaint, { status: { $ne: 'resolved' } }],
@@ -144,11 +148,13 @@ router.get(['/admin', '/admin/dashboard'], administrator, async (req, res) => {
     if (req.query.status) filter.status = req.query.status;
     if (mongoose.isValidObjectId(req.query.owner)) filter.owner = req.query.owner;
     await fetch(Listing, filter, 'owner');
-  } else if (['bookings', 'pending', 'confirmed', 'cancelled', 'completed'].includes(section)) {
+  } else if (['bookings', 'pending', 'confirmed', 'checked-in', 'rejected', 'cancelled', 'completed'].includes(section)) {
     const filter = {};
     const statusFilters = {
       pending: { $in: ['pending', 'submitted'] },
       confirmed: 'confirmed',
+      'checked-in': 'checked-in',
+      rejected: 'rejected',
       cancelled: { $in: ['cancelled', 'Cancelled'] },
       completed: 'completed'
     };
@@ -245,22 +251,16 @@ router.post('/admin/action/:section/:id', administrator, async (req, res, next) 
     user.suspended = action === 'suspend';
     user.authVersion++;
     await user.save();
-  } else if (['bookings', 'pending', 'confirmed', 'cancelled', 'completed'].includes(section)) {
+  } else if (['bookings', 'pending', 'confirmed', 'checked-in', 'rejected', 'cancelled', 'completed'].includes(section)) {
     req.params.bookingId = id;
     if (action === 'approve') return require('../controllers/booking').confirm(req, res, next);
+    if (action === 'check-in') return require('../controllers/booking').checkIn(req, res, next);
     if (action === 'cancel') {
       requiredReason(req);
       return require('../controllers/booking').cancel(req, res, next);
     }
     if (action !== 'reject') throw new E(400, 'Invalid booking decision.');
-    const note = requiredReason(req);
-    const booking = await Booking.findOneAndUpdate({ _id: id, status: 'submitted' }, {
-      $unset: { requestKey: 1 },
-      $set: { status: 'rejected', reason: note, reviewedBy: req.user._id, reviewedAt: new Date() },
-      $push: { history: { status: 'rejected', reason: note, actor: req.user._id, at: new Date() } }
-    }, { new: true });
-    if (!booking) throw new E(409, 'Booking already reviewed.');
-    await Notification.create({ user: booking.user, message: 'Booking rejected: ' + note, href: '/bookings/' + id });
+    return require('../controllers/booking').reject(req, res, next);
   } else if (section === 'offers') {
     const discountPercent = Number(req.body.discountPercent);
     if (!Number.isFinite(discountPercent) || discountPercent < 0 || discountPercent > 90) throw new E(400, 'Discount must be 0–90%.');

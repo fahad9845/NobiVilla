@@ -8,12 +8,8 @@ const { isloggedIn } = require('../middleware');
 const booking = require('../controllers/booking');
 const E = require('../utils/ExpressError');
 
-async function completeStays() {
-  await Booking.updateMany({ status: 'confirmed', checkOut: { $lte: new Date() } }, { $set: { status: 'completed' } });
-}
-
 router.get(['/dashboard', '/bookings'], isloggedIn, async (req, res) => {
-  await completeStays();
+  await require('../utils/booking-maintenance').completeStays();
   const q = String(req.query.q || '').trim().slice(0, 80);
   const filter = { user: req.user._id };
   if (q) {
@@ -43,7 +39,26 @@ router.post('/bookings/:bookingId/confirm', isloggedIn, require('express-rate-li
 router.post('/bookings/:bookingId/fail', isloggedIn, booking.fail);
 router.post('/bookings/:bookingId/cancel', isloggedIn, booking.cancel);
 
-router.get('/manage-booking', isloggedIn, (req, res) => res.render('bookings/manage'));
+router.get('/manage-booking', isloggedIn, async (req, res) => {
+  const reference = String(req.query.reference || '').trim().slice(0, 100);
+  let booking = null;
+  let property = null;
+  let customer = null;
+  if (reference) {
+    const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const id = mongoose.isObjectIdOrHexString(reference) ? [{ _id: reference }] : [];
+    booking = await Booking.findOne({
+      user: req.user._id,
+      $or: [{ reference: new RegExp(`^${escapeRegex(reference)}$`, 'i') }, { bookingId: reference }, ...id]
+    }).populate('history.actor', 'username displayName role');
+    if (!booking) throw new E(404, 'No matching booking in your account.');
+    [property, customer] = await Promise.all([
+      Listing.findById(booking.listing).select('image cancellationPolicy'),
+      User.findById(booking.user).select('username displayName email phone')
+    ]);
+  }
+  res.render('bookings/manage', { booking, property, customer, title: 'Manage Booking · NobiVilla' });
+});
 router.post('/manage-booking', isloggedIn, require('express-rate-limit').rateLimit({ windowMs: 60000, limit: 15 }), async (req, res) => {
   const reference = String(req.body.reference || '').trim().slice(0, 100);
   if (!reference) throw new E(400, 'Enter a Booking ID.');
@@ -54,7 +69,7 @@ router.post('/manage-booking', isloggedIn, require('express-rate-limit').rateLim
     $or: [{ reference: new RegExp(`^${escapeRegex(reference)}$`, 'i') }, { bookingId: reference }, ...id]
   });
   if (!item) throw new E(404, 'No matching booking in your account.');
-  res.redirect('/bookings/' + item.id);
+  res.redirect('/manage-booking?reference=' + encodeURIComponent(item.reference || item.id));
 });
 
 module.exports = router;

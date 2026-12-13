@@ -17,7 +17,10 @@
       <%- include('../includes/flash') %>
       <% if(section==='overview'){ %>
         <div class="stat-grid">
-          <% for(const [label,value] of [['Total properties',stats.total],['Published properties',stats.published],['Pending properties',stats.pending],['Total bookings',stats.reservations]]){ %><article class="stat"><p><%= label %></p><strong><%= value %></strong><small>Live database total</small></article><% } %>
+          <% for(const [label,value] of [['Total properties',stats.total],['Published properties',stats.published],['Pending properties',stats.pending]]){ %><article class="stat"><p><%= label %></p><strong><%= value %></strong><small>Live database total</small></article><% } %>
+        </div>
+        <h2>Booking overview</h2><div class="stat-grid">
+          <% for(const [label,value] of [['Total bookings',stats.reservations],['Pending requests',stats.bookingPending],['Confirmed bookings',stats.confirmed],['Rejected bookings',stats.bookingRejected],['Cancelled bookings',stats.bookingCancelled],['Upcoming check-ins',stats.upcoming],['Completed bookings',stats.bookingCompleted]]){ %><article class="stat"><p><%= label %></p><strong><%= value %></strong><small>Live database total</small></article><% } %>
         </div>
         <section class="panel"><h2>Recent properties</h2><% if(!listings.length){ %><p class="empty">No properties yet. Add your first listing to begin.</p><% } %><% for(const listing of listings.slice(0,5)){ %><p><strong><%= listing.title %></strong> · <span class="badge"><%= listing.status %></span> · <%= money(listing.price) %>/night</p><% } %></section>
         <section class="panel"><h2>Upcoming reservations</h2><% if(!bookings.some(b=>b.status==='confirmed'&&b.checkIn>=new Date())){ %><p class="empty">No upcoming reservations.</p><% } %><% for(const booking of bookings.filter(b=>b.status==='confirmed'&&b.checkIn>=new Date()).slice(0,5)){ %><p><%= booking.reference||booking.id %> · <%= booking.listing?.title||booking.title %> · <%= date(booking.checkIn) %> · <%= booking.guests %> guests</p><% } %></section>
@@ -32,7 +35,34 @@
         </section>
       <% } %>
       <% if(section==='bookings'){ %>
-        <section class="panel"><h2>Reservations for my properties</h2><div class="table-scroll"><table><thead><tr><th>Booking</th><th>Property</th><th>Guests</th><th>Dates</th><th>Amount</th><th>Status</th></tr></thead><tbody><% for(const booking of bookings){ %><tr><td><%= booking.reference||booking.bookingId||booking.id %></td><td><%= booking.listing?.title||booking.title %></td><td><%= booking.guests %></td><td><%= date(booking.checkIn) %><br><%= date(booking.checkOut) %></td><td><%= money(booking.pricing?.total||booking.totalAmount||0) %></td><td><span class="badge"><%= booking.status %></span></td></tr><% } %></tbody></table></div><% if(!bookings.length){ %><p class="empty">No reservations yet.</p><% } %></section>
+        <div class="stat-grid">
+          <% for(const [label,value] of [['Total bookings',stats.reservations],['Pending requests',stats.bookingPending],['Confirmed',stats.confirmed],['Rejected',stats.bookingRejected],['Cancelled',stats.bookingCancelled],['Upcoming check-ins',stats.upcoming],['Completed',stats.bookingCompleted]]){ %><article class="stat"><p><%= label %></p><strong><%= value %></strong></article><% } %>
+        </div>
+        <section class="panel"><h2>Booking requests and reservations</h2>
+          <% if(!bookings.length){ %><p class="empty">No bookings for your properties yet.</p><% } %>
+          <% for(const booking of bookings){ const bookingStatus=booking.status==='submitted'||booking.status==='pending'?'Pending Confirmation':booking.status==='checked-in'?'Checked In':booking.status.charAt(0).toUpperCase()+booking.status.slice(1); const nights=booking.pricing?.nights||booking.nights||Math.max(0,Math.round((booking.checkOut-booking.checkIn)/86400000)); const canCancel=['submitted','pending','confirmed'].includes(booking.status)&&booking.checkIn>new Date(); const canCheckIn=booking.status==='confirmed'&&booking.checkIn<=new Date()&&booking.checkOut>new Date(); %>
+            <article class="record partner-booking">
+              <div class="partner-booking-property">
+                <% if(booking.listing?.image?.url){ %><img src="<%= booking.listing.image.url %>" alt="<%= booking.listing.title||booking.title %>" loading="lazy"><% } %>
+                <div><h3><%= booking.listing?.title||booking.title||'Property' %> <span class="badge"><%= bookingStatus %></span></h3>
+                  <p>Booking ID <strong><%= booking.reference||booking.bookingId||booking.id %></strong> · Requested <%= date(booking.createdAt) %></p>
+                  <p>Customer: <%= booking.user?.displayName||booking.user?.username||booking.name||'Customer' %> · <%= booking.user?.email||booking.email||'Email not provided' %><% if(booking.user?.phone||booking.phone){ %> · <%= booking.user?.phone||booking.phone %><% } %></p>
+                  <p><%= date(booking.checkIn) %> → <%= date(booking.checkOut) %> · <%= booking.guests %> guests · <%= nights %> nights · <strong><%= money(booking.pricing?.total??booking.totalAmount??0) %></strong></p>
+                  <% if(booking.reason){ %><p><strong>Decision / cancellation reason:</strong> <%= booking.reason %></p><% } %>
+                  <p><a class="button secondary" href="/bookings/<%= booking.id %>">View Details</a></p>
+                </div>
+              </div>
+              <% if(booking.status==='submitted'){ %>
+                <div class="partner-booking-actions">
+                  <form method="post" action="/partner/bookings/<%= booking.id %>/approve" data-confirm="Approve this booking? The dates will be reserved."><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button>Approve Booking</button></form>
+                  <form method="post" action="/partner/bookings/<%= booking.id %>/reject" data-confirm="Reject this booking request?"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><label>Rejection reason<input name="reason" maxlength="500" required></label><button class="danger">Reject Booking</button></form>
+                </div>
+              <% } %>
+              <% if(canCancel){ %><form class="partner-booking-cancel" method="post" action="/partner/bookings/<%= booking.id %>/cancel" data-confirm="Cancel this booking? The reserved dates will be released."><input type="hidden" name="_csrf" value="<%= csrfToken %>"><label>Cancellation reason<input name="reason" maxlength="500" required></label><button class="danger">Cancel Booking</button></form><% } %>
+              <% if(canCheckIn){ %><form method="post" action="/partner/bookings/<%= booking.id %>/check-in"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="quiet">Mark Checked In</button></form><% } %>
+            </article>
+          <% } %>
+        </section>
       <% } %>
       <% if(section==='availability'){ %>
         <% for(const listing of listings.filter(item=>item.status==='approved')){ %><section class="panel narrow"><h2><%= listing.title %></h2><form method="post" action="/partner/properties/<%= listing.id %>/availability"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><label>Available from<input type="date" name="availableFrom" value="<%= date(listing.availableFrom) %>" required></label><label>Available until<input type="date" name="availableUntil" value="<%= date(listing.availableUntil) %>" required></label><button>Update availability</button></form></section><% } %><% if(!listings.some(item=>item.status==='approved')){ %><p class="empty">Availability can be managed after a property is published.</p><% } %>

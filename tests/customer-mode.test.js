@@ -133,15 +133,16 @@ test('customers submit demo bookings and manage owned bookings', async () => {
 
   const detail = await agent.get(`/bookings/${id}`).expect(200);
   assert.doesNotMatch(detail.text, /Confirm demo booking/);
-  assert.match(detail.text, /Pending approval/);
+  assert.match(detail.text, /Pending Confirmation/);
   assert.match(detail.text, /No real payment has been processed/);
   assert.match(detail.text, /data-copy="[^"]+"/);
   const bookingsPage = await agent.get('/bookings').expect(200);
   assert.match(bookingsPage.text, new RegExp(booking.reference));
-  assert.match(await agent.get(`/bookings/${id}`).then(response => response.text), /Pending approval/);
+  assert.match(await agent.get(`/bookings/${id}`).then(response => response.text), /Pending Confirmation/);
 
   const manage = await agent.get('/manage-booking').expect(200);
-  await agent.post('/manage-booking').type('form').send({ _csrf: csrf(manage), reference: booking.reference.toLowerCase() }).expect(302).expect('Location', `/bookings/${id}`);
+  await agent.post('/manage-booking').type('form').send({ _csrf: csrf(manage), reference: booking.reference.toLowerCase() }).expect(302).expect('Location', `/manage-booking?reference=${encodeURIComponent(booking.reference)}`);
+  assert.match((await agent.get(`/manage-booking?reference=${encodeURIComponent(booking.reference)}`).expect(200)).text, /BOOKING TRACKER/);
   const otherAgent = await signIn('customer_two');
   const otherDashboard = await otherAgent.get('/dashboard').expect(200);
   await otherAgent.get(`/bookings/${id}`).expect(404);
@@ -152,7 +153,7 @@ test('customers submit demo bookings and manage owned bookings', async () => {
   await agent.post(`/bookings/${id}/cancel`).type('form').send({ _csrf: csrf(confirmation), reason: 'Change of plans' }).expect(302);
   booking = await Booking.findById(id);
   assert.equal(booking.status, 'cancelled');
-  assert.deepEqual(booking.history.map(event => event.status), ['cancelled']);
+  assert.deepEqual(booking.history.map(event => event.status), ['submitted', 'cancelled']);
   assert.equal((await Listing.findById(property.id)).reservations.length, 0);
   assert.equal(await Payment.countDocuments({ booking: id }), 0);
   const reopened = await agent.post(`/listings/${property.id}/book`).type('form').send({

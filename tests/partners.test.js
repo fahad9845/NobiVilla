@@ -16,6 +16,7 @@ const User = require('../models/user');
 const PartnerApplication = require('../models/partner-application');
 const Listing = require('../models/listing');
 const Booking = require('../models/booking');
+const Notification = require('../models/notification');
 
 let mongo;
 let app;
@@ -208,10 +209,22 @@ test('customer booking appears only in the owning partner dashboard', async () =
   }).expect(302);
   const booking = await Booking.findOne({ listing: property._id });
   assert.equal(booking.host.toString(), property.owner.toString());
-  await admin.post(`/admin/action/bookings/${booking.id}`).type('form').send({ _csrf: adminToken, action: 'approve' }).expect(302);
   const dashboard = await partner.get('/partner/dashboard?section=bookings').expect(200);
   assert.match(dashboard.text, new RegExp(booking.reference));
-  assert.doesNotMatch(dashboard.text, /customer@example\.test/);
+  assert.match(dashboard.text, /customer@example\.test/);
+  assert.match(dashboard.text, /Pending Confirmation/);
+  await customer.post(`/partner/bookings/${booking.id}/approve`).type('form').send({ _csrf: customerToken }).expect(403);
+  await customer.get('/manage-booking').expect(200);
+  const tracker = await customer.get('/manage-booking').expect(200);
+  assert.match(tracker.text, /Booking ID from your confirmation|Enter your Booking ID/);
+  await customer.post('/manage-booking').type('form').send({ _csrf: customerToken, reference: booking.reference }).expect(302)
+    .expect('Location', `/manage-booking?reference=${encodeURIComponent(booking.reference)}`);
+  const customerTracker = await customer.get(`/manage-booking?reference=${encodeURIComponent(booking.reference)}`).expect(200);
+  assert.match(customerTracker.text, /Booking Requested/);
+  assert.match(customerTracker.text, /Pending Confirmation/);
+  await partner.post(`/partner/bookings/${booking.id}/approve`).type('form').send({ _csrf: partnerToken }).expect(302);
+  assert.equal((await Booking.findById(booking.id)).status, 'confirmed');
+  assert.match((await customer.get(`/manage-booking?reference=${encodeURIComponent(booking.reference)}`).expect(200)).text, /Confirmed/);
 
   const otherPartner = request.agent(app);
   const otherToken = csrf(await otherPartner.get('/partner/register').expect(200));
@@ -228,6 +241,43 @@ test('customer booking appears only in the owning partner dashboard', async () =
   await admin.post(`/admin/partner-requests/${otherApplication.id}`).type('form').send({ _csrf: adminToken, action: 'approve' }).expect(302);
   await login(otherPartner, '/partner/login', 'arun_partner', '/partner/dashboard');
   await otherPartner.get(`/partner/properties/${property.id}/edit`).expect(404);
+  await otherPartner.get('/partner/dashboard?section=bookings').expect(200).then(response => assert.doesNotMatch(response.text, new RegExp(booking.reference)));
+  const otherDashboardToken = csrf(await otherPartner.get('/partner/dashboard').expect(200));
+  await otherPartner.post(`/partner/bookings/${booking.id}/cancel`).type('form')
+    .send({ _csrf: otherDashboardToken, reason: 'Unauthorized partner attempt' }).expect(404);
+
+  const rejectedResponse = await customer.post(`/listings/${property.id}/book`).type('form').send({
+    _csrf: customerToken, checkIn: date(25), checkOut: date(27), guests: 2
+  }).expect(302);
+  const rejectedId = rejectedResponse.headers.location.split('/').pop();
+  const rejected = await Booking.findById(rejectedId);
+  const partnerDashboardToken = csrf(await partner.get('/partner/dashboard?section=bookings').expect(200));
+  await partner.post(`/partner/bookings/${rejectedId}/reject`).type('form')
+    .send({ _csrf: partnerDashboardToken }).expect(400);
+  await partner.post(`/partner/bookings/${rejectedId}/reject`).type('form')
+    .send({ _csrf: partnerDashboardToken, reason: 'Property maintenance is scheduled.' }).expect(302);
+  assert.equal((await Booking.findById(rejectedId)).status, 'rejected');
+  assert.match((await customer.get(`/bookings/${rejectedId}`).expect(200)).text, /Property maintenance is scheduled/);
+
+  const cancelResponse = await customer.post(`/listings/${property.id}/book`).type('form').send({
+    _csrf: customerToken, checkIn: date(30), checkOut: date(32), guests: 2
+  }).expect(302);
+  const cancelId = cancelResponse.headers.location.split('/').pop();
+  const cancelBooking = await Booking.findById(cancelId);
+  await partner.post(`/partner/bookings/${cancelId}/approve`).type('form')
+    .send({ _csrf: partnerDashboardToken }).expect(302);
+  await customer.post(`/bookings/${cancelId}/cancel`).type('form').send({
+    _csrf: customerToken, reason: 'Our travel plans changed.'
+  }).expect(302);
+  await customer.post(`/bookings/${cancelId}/cancel`).type('form').send({
+    _csrf: customerToken, reason: 'Retry of the same cancellation.'
+  }).expect(302);
+  const cancelled = await Booking.findById(cancelId);
+  assert.equal(cancelled.status, 'cancelled');
+  assert.equal(cancelled.history.filter(event => event.status === 'cancelled').length, 1);
+  assert.ok(cancelled.history.some(event => event.reason === 'Our travel plans changed.'));
+  assert.equal((await Listing.findById(property.id)).reservations.some(item => item.booking.equals(cancelBooking._id)), false);
+  assert.ok(await Notification.exists({ user: property.owner, eventKey: `cancel-host-${cancelId}` }));
 });
 
 test('rejected and suspended partners cannot access protected property management', async () => {

@@ -10,7 +10,7 @@ const schema = new Schema({
   autoConfirmEligible: { type: Boolean, default: false },
   couponCode:String,
   reason: String, reviewedBy: { type: Schema.Types.ObjectId, ref: 'User' }, reviewedAt: Date,
-  history: [{status:String,reason:String,actor:{type:Schema.Types.ObjectId,ref:'User'},at:{type:Date,default:Date.now}}],
+  history: [{previousStatus:String,status:String,reason:String,actor:{type:Schema.Types.ObjectId,ref:'User'},at:{type:Date,default:Date.now}}],
   commissionRate: {type:Number,min:0,max:100,immutable:true}, commissionAmount: {type:Number,immutable:true}, hostEarnings: {type:Number,immutable:true},
   title: String, location: String,
   checkIn: { type: Date, required: true },
@@ -25,7 +25,7 @@ const schema = new Schema({
     }
   },
   guests: { type: Number, required: true, min: 1, max: 50, validate: Number.isInteger },
-  status: { type: String, enum: ['pending', 'submitted', 'rejected', 'confirmed', 'cancelled', 'completed'], default: 'pending', index: true },
+  status: { type: String, enum: ['pending', 'submitted', 'rejected', 'confirmed', 'checked-in', 'cancelled', 'completed'], default: 'pending', index: true },
   pricing: { nights: Number, nightly: Number, subtotal: Number, cleaning: Number, additionalCharges: Number, service: Number, discount: Number, couponDiscount:Number, tax: Number, total: Number, taxRate: Number, serviceRate: Number },
   paymentMode: { type: String, enum: ['demo'], default: 'demo' }, paid: { type: Boolean, default: false }, cancelledAt: Date
 }, { timestamps: true });

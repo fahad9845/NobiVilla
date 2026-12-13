@@ -329,6 +329,21 @@ async function sendBookingRequestConfirmationEmail(user, booking) {
   });
 }
 
+async function sendPartnerBookingRequestEmail(user, booking) {
+  const ref = booking?.reference || booking?.id || '';
+  return sendTemplated(user?.email, `New booking request (${ref})`, {
+    heading: 'A new booking request needs your review',
+    bodyLines: [
+      `Hello ${nameOf(user)},`,
+      `Booking ${ref} for ${booking?.title || 'your property'} is awaiting your decision.`,
+      `Dates: ${formatDate(booking?.checkIn)} to ${formatDate(booking?.checkOut)}${booking?.guests ? ` · ${booking.guests} guests` : ''}.`,
+      'Review the request in your NobiVilla Partner Portal.'
+    ],
+    ctaLabel: 'Review Booking',
+    ctaUrl: `${config.baseUrl}/partner/dashboard?section=bookings`
+  });
+}
+
 const formatDate = value => (value ? new Date(value).toISOString().slice(0, 10) : 'Not recorded');
 const formatMoney = value => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(value || 0);
 
@@ -363,18 +378,34 @@ async function sendBookingRejectionEmail(user, booking, reason) {
   });
 }
 
-async function sendBookingCancellationEmail(user, booking, reason) {
+async function sendBookingCancellationEmail(user, booking, reason, cancelledBy = 'account holder') {
   const ref = booking?.reference || booking?.id || '';
+  const initiator = cancelledBy === 'partner' ? 'the property partner' : cancelledBy === 'user' ? 'you' : 'the administrator';
   return sendTemplated(user?.email, `Booking cancelled (${ref})`, {
     heading: 'Booking cancelled',
     bodyLines: [
       `Hello ${nameOf(user)},`,
-      `Booking ${ref} for ${booking?.title || 'your stay'} has been cancelled.`,
+      `Booking ${ref} for ${booking?.title || 'your stay'} was cancelled by ${initiator}.`,
       reason ? `Reason: ${reason}` : '',
       'No real refund is due because demonstration checkout collects no money.'
     ],
     ctaLabel: 'View Booking',
     ctaUrl: `${config.baseUrl}/bookings/${booking?.id || ''}`
+  });
+}
+
+async function sendPartnerBookingCancellationEmail(user, booking, reason) {
+  const ref = booking?.reference || booking?.id || '';
+  return sendTemplated(user?.email, `Booking cancelled by customer (${ref})`, {
+    heading: 'A customer cancelled a booking',
+    bodyLines: [
+      `Hello ${nameOf(user)},`,
+      `Booking ${ref} for ${booking?.title || 'your property'} was cancelled by the customer.`,
+      reason ? `Reason: ${reason}` : '',
+      'The reserved dates have been released.'
+    ],
+    ctaLabel: 'View Booking Requests',
+    ctaUrl: `${config.baseUrl}/partner/dashboard?section=bookings`
   });
 }
 
@@ -512,9 +543,11 @@ module.exports = {
   sendForgotPasswordEmail,
   sendPasswordResetConfirmationEmail,
   sendBookingRequestConfirmationEmail,
+  sendPartnerBookingRequestEmail,
   sendBookingApprovalEmail,
   sendBookingRejectionEmail,
   sendBookingCancellationEmail,
+  sendPartnerBookingCancellationEmail,
   sendHostApplicationSubmissionEmail,
   sendHostApplicationApprovalEmail,
   sendHostApplicationRejectionEmail,

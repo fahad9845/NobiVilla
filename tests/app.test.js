@@ -221,7 +221,8 @@ test('simultaneous overlapping checkout allows exactly one winner, no duplicate 
   const id = confirmed.id, agent = confirmed.user.equals(guestUser._id) ? guest : other, csrf = confirmed.user.equals(guestUser._id) ? tokenGuest : tokenOther;
   assert.equal(await Payment.countDocuments({booking:id}),1); assert.equal((await Booking.findById(id)).paid,false); assert.equal((await Listing.findById(listing.id)).reservations.length,1);
   const available = await request(app).get('/listings').query({checkIn:date(5),checkOut:date(7)}); assert.doesNotMatch(available.text,/Coorg garden retreat/);
-  await agent.post(`/bookings/${id}/cancel`).type('form').send({_csrf:csrf}).expect(302); assert.equal((await Listing.findById(listing.id)).reservations.length,0); assert.equal((await Payment.findOne({booking:id})).status,'cancelled');
+  await agent.post(`/bookings/${id}/cancel`).type('form').send({_csrf:csrf}).expect(400);
+  await agent.post(`/bookings/${id}/cancel`).type('form').send({_csrf:csrf,reason:'Plans changed'}).expect(302); assert.equal((await Listing.findById(listing.id)).reservations.length,0); assert.equal((await Payment.findOne({booking:id})).status,'cancelled');
   await approve(rejected.id).expect(409);
   assert.equal((await Booking.findById(rejected.id)).status, 'rejected');
 });
@@ -294,8 +295,8 @@ test('desktop/tablet/mobile browser interactions and screenshots', { timeout: 60
     await page.goto(base+'/listings'); await page.locator('.categories a').filter({hasText:'Farms'}).click(); await page.waitForFunction(()=>location.search.includes('category=Farms')); assert.ok(await page.locator('.property-card').count()>0);
     await page.locator('.heart').first().click(); await page.locator('.heart[aria-pressed=true]').first().waitFor();
     await page.getByLabel('Display nightly price with configured tax').check(); assert.match(await page.locator('#tax-caption').textContent(),/includes/);
-    await page.goto(base+`/listings/${listing.id}`); await page.getByLabel('Check-in',{exact:true}).fill(date(60)); await page.getByLabel('Check-out',{exact:true}).fill(date(62)); await page.getByRole('button',{name:'Reserve Now'}).click(); await page.waitForURL(/\/bookings\//); await page.locator('.page-heading .badge').filter({hasText:'Pending approval'}).waitFor();
-    await page.reload(); await page.locator('.page-heading .badge').filter({hasText:'Pending approval'}).waitFor();
+    await page.goto(base+`/listings/${listing.id}`); await page.getByLabel('Check-in',{exact:true}).fill(date(60)); await page.getByLabel('Check-out',{exact:true}).fill(date(62)); await page.getByRole('button',{name:'Reserve Now'}).click(); await page.waitForURL(/\/bookings\//); await page.locator('.page-heading .badge').filter({hasText:'Pending Confirmation'}).waitFor();
+    await page.reload(); await page.locator('.page-heading .badge').filter({hasText:'Pending Confirmation'}).waitFor();
     assert.deepEqual(errors,[]);
     assert.deepEqual(consoleErrors,[]);
     assert.deepEqual(networkErrors,[]);

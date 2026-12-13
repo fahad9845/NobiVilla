@@ -5,10 +5,55 @@ const Payment = require('../models/payment');
 const User = require('../models/user');
 const config = require('../config');
 const { quote } = require('../utils/pricing');
-const { notify, emailConfigured, localMail, sendBookingApprovalEmail, sendBookingCancellationEmail } = require('../utils/notify');
+const {
+  notify, emailConfigured, localMail, sendBookingApprovalEmail, sendBookingCancellationEmail,
+  sendBookingRequestConfirmationEmail, sendBookingRejectionEmail, sendPartnerBookingRequestEmail,
+  sendPartnerBookingCancellationEmail
+} = require('../utils/notify');
 const ErrorResponse = require('../utils/ExpressError');
 const { publicStatus } = require('./listings');
 const { createBookingReference } = require('../utils/booking-reference');
+async function notifyBookingAdministrators(message, href, eventKey, excludedUsers) {
+  const excluded = excludedUsers ? (Array.isArray(excludedUsers) ? excludedUsers : [excludedUsers]) : [];
+  const administrators = await User.find({
+    role: 'admin',
+    suspended: false,
+    ...(excluded.length ? { _id: { $nin: excluded } } : {})
+  }).select('_id');
+  await Promise.all(administrators.map(admin => notify(admin._id, message, href, `${eventKey}-${admin.id}`)));
+}
+
+async function deliverBookingEmail(delivery, description) {
+  if (!emailConfigured()) return;
+  try {
+    await delivery();
+  } catch {
+    console.error(`Booking ${description} email delivery failed.`);
+  }
+}
+
+function requiredReason(value) {
+  const reason = String(value || '').trim();
+  if (!reason || reason.length > 500) throw new ErrorResponse(400, 'Enter a reason of 1–500 characters.');
+  return reason;
+}
+
+function canCancelBooking(booking) {
+  return ['pending', 'submitted', 'confirmed'].includes(booking.status) && booking.checkIn > new Date();
+}
+
+async function verifyPartnerAccess(user, session) {
+  if (user.role !== 'partner') return;
+  const UserQuery = User.exists({ _id: user._id, role: 'partner', suspended: { $ne: true } });
+  const ApplicationQuery = require('../models/partner-application').exists({ user: user._id, status: 'Approved' });
+  if (session) {
+    UserQuery.session(session);
+    ApplicationQuery.session(session);
+  }
+  const [active, approved] = await Promise.all([UserQuery, ApplicationQuery]);
+  if (!active || !approved) throw new ErrorResponse(403, 'An approved, active partner account is required.');
+}
+
 exports.renderForm = async (req, res) => {
   const listing = await Listing.findOne({ _id: req.params.id, ...publicStatus });
   if (!listing) throw new ErrorResponse(404, 'Property not available.');
@@ -25,7 +70,7 @@ exports.createBooking = async (req, res) => {
   }
   const stay = quote(listing, req.body);
   const coupon = await require('../utils/offers').apply(stay.pricing, req.body.couponCode);
-  if(await Booking.exists({listing:listing._id,status:{$in:['confirmed','Confirmed']},checkIn:{$lt:stay.checkOut},checkOut:{$gt:stay.checkIn}}))throw new ErrorResponse(409,'These dates are reserved by a historical booking.');
+  if(await Booking.exists({listing:listing._id,status:{$in:['confirmed','checked-in','Confirmed']},checkIn:{$lt:stay.checkOut},checkOut:{$gt:stay.checkIn}}))throw new ErrorResponse(409,'These dates are reserved by a historical booking.');
   if (listing.reservations.some(r => r.checkIn < stay.checkOut && r.checkOut > stay.checkIn)) throw new ErrorResponse(409, 'These dates are already reserved.');
   const commissionRate = (await require('../models/settings').findById('finance'))?.commissionRate ?? 10;
   const commissionAmount = Math.round(stay.pricing.total * commissionRate) / 100;
@@ -48,7 +93,8 @@ exports.createBooking = async (req, res) => {
         title: listing.title,
         location: `${listing.location}, ${listing.country}`,
         ...stay,
-        status: 'submitted'
+        status: 'submitted',
+        history: [{ status: 'submitted', reason: 'Booking request received', actor: req.user._id }]
       });
       break;
     } catch (error) {
@@ -64,10 +110,26 @@ exports.createBooking = async (req, res) => {
     }
   }
   if (!booking) throw new ErrorResponse(500, 'Unable to create a unique booking ID. Please try again.');
-  try {
-    await notify(booking.host, `New booking request ${booking.reference} for ${booking.title}.`, `/partner/dashboard?section=bookings`, `booking-request-host-${booking.id}`);
-  } catch {
-    console.error('Host booking notification persistence failed.');
+  if (!duplicateSubmission) {
+    const hostUser = await User.findById(booking.host).select('role');
+    try {
+      await Promise.all([
+        notify(booking.host, `New booking request ${booking.reference} for ${booking.title}.`, '/partner/dashboard?section=bookings', `booking-request-host-${booking.id}`),
+        notifyBookingAdministrators(
+          `New booking request ${booking.reference} for ${booking.title}.`,
+          '/admin/dashboard?section=pending',
+          `booking-request-admin-${booking.id}`,
+          hostUser?.role === 'admin' ? booking.host : undefined
+        )
+      ]);
+    } catch {
+      console.error('Booking request notification persistence failed.');
+    }
+    const [guest, host] = await Promise.all([User.findById(booking.user), User.findById(booking.host)]);
+    await Promise.all([
+      deliverBookingEmail(() => sendBookingRequestConfirmationEmail(guest, booking), 'request confirmation'),
+      deliverBookingEmail(() => sendPartnerBookingRequestEmail(host, booking), 'partner request')
+    ]);
   }
   const destination = `/bookings/${booking.id}`;
   if (req.get('accept') === 'application/json') {
@@ -85,28 +147,34 @@ exports.createBooking = async (req, res) => {
   return res.redirect(destination);
 };
 exports.details = async (req, res) => {
-  const booking = await Booking.findById(req.params.bookingId);
+  await verifyPartnerAccess(req.user);
+  const booking = await Booking.findById(req.params.bookingId).populate('history.actor', 'username displayName role');
   if (!booking || !canViewBooking(req.user, booking)) throw new ErrorResponse(404, 'Booking not found.');
   if(!booking.user)return res.render('bookings/legacy',{booking,property:await Listing.findById(booking.listing),title:'Historical booking'});
   const payment = await Payment.findOne({ booking: booking._id });
-  const [customer, property] = await Promise.all([User.findById(booking.user).select('username displayName email'),Listing.findById(booking.listing).select('image')]);
+  const [customer, property] = await Promise.all([User.findById(booking.user).select('username displayName email phone'),Listing.findById(booking.listing).select('image cancellationPolicy')]);
   res.render('bookings/detail', { booking, payment, customer, property, title: 'Booking details · NobiVilla' });
 };
 function canViewBooking(user, booking) {
   if (user.role === 'user' && booking.user?.equals(user._id)) return true;
   if (user.role === 'admin') return true;
+  if (user.role === 'partner' && booking.host?.equals(user._id)) return true;
   return false;
 }
 exports.confirm = async (req, res) => {
   let confirmed, newlyConfirmed = false;
   try {
     await mongoose.connection.transaction(async session => {
+    confirmed = undefined;
+    newlyConfirmed = false;
     const booking = await Booking.findById(req.params.bookingId).session(session);
     if (!booking) throw new ErrorResponse(404, 'Booking not found.');
+    await verifyPartnerAccess(req.user, session);
     const customerOwns = booking.user?.equals(req.user._id);
-    const reviewer = req.user.role === 'admin';
+    const reviewer = req.user.role === 'admin' ||
+      (req.user.role === 'partner' && booking.host?.equals(req.user._id));
     if (!customerOwns && !reviewer) throw new ErrorResponse(404, 'Booking not found.');
-    if (['confirmed', 'completed'].includes(booking.status)) { confirmed = booking; return; }
+    if (['confirmed', 'checked-in', 'completed'].includes(booking.status)) { confirmed = booking; return; }
     const customerConfirmation = customerOwns && req.user.role === 'user' &&
       booking.status === 'pending' && booking.autoConfirmEligible === true;
     const manualReview = reviewer && booking.status === 'submitted';
@@ -121,7 +189,7 @@ exports.confirm = async (req, res) => {
       if (booking.paymentMode !== 'demo' || booking.paid) throw new ErrorResponse(409, 'A verified real payment is required before this booking can be confirmed.');
     }
     if (await Booking.exists({
-      _id: { $ne: booking._id }, listing: booking.listing, status: { $in: ['confirmed', 'Confirmed'] },
+      _id: { $ne: booking._id }, listing: booking.listing, status: { $in: ['confirmed', 'checked-in', 'Confirmed'] },
       checkIn: { $lt: booking.checkOut }, checkOut: { $gt: booking.checkIn }
     }).session(session)) throw new ErrorResponse(409, 'These dates are reserved by an existing booking.');
     const listing = await Listing.findOne({ _id: booking.listing, ...publicStatus }).session(session);
@@ -140,12 +208,19 @@ exports.confirm = async (req, res) => {
     if (manualReview) {
       booking.reviewedBy = req.user._id;
       booking.reviewedAt = new Date();
-      await require('../models/audit').create([{actor:req.user._id,action:'approve booking',target:booking.id,reason:'Availability and quote verified'}],{session});
+      await require('../models/audit').create([{
+        actor: req.user._id,
+        actorRole: req.user.role,
+        action: 'approve booking',
+        target: booking.id,
+        reason: 'Availability and quote verified'
+      }], { session });
     }
+    const previousStatus = booking.status;
     booking.status = 'confirmed';
     booking.paid = false;
     booking.autoConfirmEligible = false;
-    booking.history.push({status:'confirmed',reason:'Availability and quote verified',actor:req.user._id});
+    booking.history.push({ previousStatus, status: 'confirmed', reason: 'Availability and quote verified', actor: req.user._id });
     await booking.save({ session }); confirmed = booking;
     newlyConfirmed = true;
     });
@@ -161,20 +236,30 @@ exports.confirm = async (req, res) => {
     ]);
     if ([400, 409].includes(error.statusCode) && automaticFailure.has(error.message)) {
       const reason = error.message;
-      const reviewer = req.user.role === 'admin';
+      const reviewer = req.user.role === 'admin' || req.user.role === 'partner';
       const rejected = await Booking.findOneAndUpdate(
         reviewer
-          ? { _id: req.params.bookingId, status: 'submitted' }
+          ? {
+            _id: req.params.bookingId,
+            status: 'submitted',
+            ...(req.user.role === 'partner' ? { host: req.user._id } : {})
+          }
           : { _id: req.params.bookingId, user: req.user._id, status: 'pending', autoConfirmEligible: true },
         {
-          $set: { status: 'rejected', reason, autoConfirmEligible: false },
           $unset: { requestKey: 1 },
-          $push: { history: { status: 'rejected', reason, actor: req.user._id } }
+          $set: { reviewedBy: req.user._id, reviewedAt: new Date(), status: 'rejected', reason, autoConfirmEligible: false },
+          $push: { history: { previousStatus: reviewer ? 'submitted' : 'pending', status: 'rejected', reason, actor: req.user._id } }
         },
         { new: true }
       );
       if (rejected) {
-        await notify(rejected.user, `Booking ${rejected.reference} could not be confirmed: ${reason}`, `/bookings/${rejected.id}`);
+        try {
+          await notify(rejected.user, `Booking ${rejected.reference} could not be confirmed: ${reason}`, `/bookings/${rejected.id}`, `rejected-guest-${rejected.id}`);
+        } catch {
+          console.error('Booking rejection notification persistence failed.');
+        }
+        const customer = await User.findById(rejected.user);
+        await deliverBookingEmail(() => sendBookingRejectionEmail(customer, rejected, reason), 'rejection');
         req.flash('error', reason + ' The booking request was rejected.');
         return res.redirect(`/bookings/${rejected.id}`);
       }
@@ -185,24 +270,82 @@ exports.confirm = async (req, res) => {
     req.flash('success', 'This booking is already confirmed. No real payment was processed.');
     return res.redirect(`/bookings/${confirmed.id}`);
   }
-  await Promise.all([
+  try {
+    await Promise.all([
     notify(confirmed.user, 'Booking confirmed. No money was collected.', `/bookings/${confirmed.id}`, `confirmed-guest-${confirmed.id}`),
     notify(confirmed.host, `New reservation for ${confirmed.title}.`, `/bookings/${confirmed.id}`, `confirmed-host-${confirmed.id}`)
-  ]);
+    ]);
+  } catch {
+    console.error('Booking confirmation notification persistence failed.');
+  }
   req.flash('success', 'Booking confirmed. No real payment was made.');
   // Notification failures never change reservation or payment state.
-  if (emailConfigured()) {
+  const guestUser = await User.findById(confirmed.user);
+  const mailConfigured = emailConfigured();
+  let sent = false;
+  if (mailConfigured) {
     try {
-      const guestUser = await User.findById(confirmed.user);
-      const sent = await sendBookingApprovalEmail(guestUser, confirmed);
-      req.flash(sent ? 'success' : 'error', sent
-        ? localMail() ? 'Confirmation message saved to the local email outbox.' : 'Confirmation email accepted by the mail provider.'
-        : 'Booking confirmed, but confirmation email is not configured.');
+      sent = await sendBookingApprovalEmail(guestUser, confirmed);
     } catch {
-      req.flash('error', 'Booking confirmed, but the confirmation email could not be sent.');
+      console.error('Booking confirmation email delivery failed.');
     }
   }
+  if (sent) req.flash('success', localMail() ? 'Confirmation message saved to the local email outbox.' : 'Confirmation email accepted by the mail provider.');
+  else if (mailConfigured) req.flash('error', 'Booking confirmed, but the confirmation email could not be sent.');
   res.redirect(`/bookings/${confirmed.id}`);
+};
+exports.reject = async (req, res) => {
+  const reason = requiredReason(req.body.reason);
+  if (!['admin', 'partner'].includes(req.user.role)) throw new ErrorResponse(403, 'Booking review access required.');
+  await verifyPartnerAccess(req.user);
+  const owned = await Booking.findById(req.params.bookingId).select('host');
+  if (!owned || (req.user.role === 'partner' && !owned.host?.equals(req.user._id))) {
+    throw new ErrorResponse(404, 'Booking not found.');
+  }
+  const booking = await Booking.findOneAndUpdate({
+    _id: req.params.bookingId,
+    status: 'submitted',
+    ...(req.user.role === 'partner' ? { host: req.user._id } : {})
+  }, {
+    $unset: { requestKey: 1 },
+    $set: { status: 'rejected', reason, reviewedBy: req.user._id, reviewedAt: new Date() },
+    $push: { history: { previousStatus: 'submitted', status: 'rejected', reason, actor: req.user._id } }
+  }, { new: true });
+  if (!booking) throw new ErrorResponse(409, 'This booking has already been reviewed.');
+  try {
+    await notify(booking.user, `Booking ${booking.reference} was rejected: ${reason}`, `/bookings/${booking.id}`, `rejected-guest-${booking.id}`);
+  } catch {
+    console.error('Booking rejection notification persistence failed.');
+  }
+  const customer = await User.findById(booking.user);
+  await deliverBookingEmail(() => sendBookingRejectionEmail(customer, booking, reason), 'rejection');
+  req.flash('success', 'Booking request rejected.');
+  res.redirect(req.user.role === 'partner'
+    ? '/partner/dashboard?section=bookings'
+    : '/admin/dashboard?section=bookings');
+};
+
+exports.checkIn = async (req, res) => {
+  await verifyPartnerAccess(req.user);
+  const booking = await Booking.findById(req.params.bookingId).select('host status checkIn checkOut');
+  if (!booking || !['admin', 'partner'].includes(req.user.role) ||
+      (req.user.role === 'partner' && !booking.host?.equals(req.user._id))) {
+    throw new ErrorResponse(404, 'Booking not found.');
+  }
+  const now = new Date();
+  if (booking.status !== 'confirmed' || booking.checkIn > now || booking.checkOut <= now) {
+    throw new ErrorResponse(409, 'Only a confirmed stay in its check-in window can be marked checked in.');
+  }
+  const updated = await Booking.findOneAndUpdate(
+    { _id: req.params.bookingId, status: 'confirmed', checkIn: { $lte: now }, checkOut: { $gt: now } },
+    { $set: { status: 'checked-in' }, $push: { history: { previousStatus: 'confirmed', status: 'checked-in', reason: 'Guest checked in', actor: req.user._id } } },
+    { new: true }
+  );
+  if (!updated) throw new ErrorResponse(409, 'This booking has already changed.');
+  req.flash('success', 'Guest checked in.');
+  res.redirect(req.user.role === 'partner'
+    ? '/partner/dashboard?section=bookings'
+    : '/admin/dashboard?section=bookings');
 };
 exports.fail = async (req, res) => {
   const booking = await Booking.findOne({ _id: req.params.bookingId, user: req.user._id, status: 'pending' });
@@ -211,33 +354,68 @@ exports.fail = async (req, res) => {
   req.flash('error', 'Simulated payment failure. No money charged. You can retry checkout.'); res.redirect(`/bookings/${booking.id}`);
 };
 exports.cancel = async (req, res) => {
+  await verifyPartnerAccess(req.user);
+  const reason = requiredReason(req.body.reason);
+  let cancelledNow = false;
   await mongoose.connection.transaction(async session => {
+    cancelledNow = false;
     const booking = await Booking.findById(req.params.bookingId).session(session);
     if(booking&&!booking.user)throw new ErrorResponse(409,'Historical records without linked customer accounts are read-only.');
     if (!booking || !canViewBooking(req.user, booking)) throw new ErrorResponse(404, 'Booking not found.');
     if (booking.status === 'cancelled') return;
-    if (['completed','rejected'].includes(booking.status) || (booking.status === 'confirmed' && booking.checkIn <= new Date())) throw new ErrorResponse(409, 'Cancellation is allowed only before check-in (00:00 UTC).');
-    booking.reason = String(req.body.reason || 'Cancelled by account holder').slice(0,500); booking.status = 'cancelled';
+    if (!canCancelBooking(booking)) throw new ErrorResponse(409, 'Cancellation is allowed only before check-in (00:00 UTC).');
+    const previousStatus = booking.status;
+    booking.reason = reason; booking.status = 'cancelled';
     booking.requestKey = undefined;
-    booking.history.push({status:'cancelled',reason:booking.reason,actor:req.user._id});
-    if(req.user.role === 'admin')await require('../models/audit').create([{actor:req.user._id,action:'cancel booking',target:booking.id,reason:booking.reason}],{session});
+    booking.history.push({ previousStatus, status: 'cancelled', reason, actor: req.user._id });
+    if (req.user.role !== 'user') await require('../models/audit').create([{
+      actor: req.user._id,
+      actorRole: req.user.role,
+      action: 'cancel booking',
+      target: booking.id,
+      reason
+    }], { session });
     booking.cancelledAt = new Date(); await booking.save({ session });
     await Listing.updateOne({ _id: booking.listing }, { $pull: { reservations: { booking: booking._id } } }, { session });
     await Payment.updateOne({ booking: booking._id }, { $set: { status: 'cancelled' } }, { session });
+    cancelledNow = true;
   });
   const booking = await Booking.findById(req.params.bookingId);
   if (!booking || !canViewBooking(req.user, booking)) throw new ErrorResponse(404, 'Booking not found.');
-  await Promise.all([notify(booking.user, 'Your booking was cancelled.', `/bookings/${booking.id}`, `cancel-guest-${booking.id}`), notify(booking.host, 'A reservation was cancelled.', `/bookings/${booking.id}`, `cancel-host-${booking.id}`)]);
-  if (emailConfigured()) {
+  if (cancelledNow) {
+    const [guestUser, hostUser] = await Promise.all([User.findById(booking.user), User.findById(booking.host)]);
     try {
-      const guestUser = await User.findById(booking.user);
-      await sendBookingCancellationEmail(guestUser, booking, booking.reason);
-    } catch { /* Non-fatal notification */ }
+      await Promise.all([
+        notify(booking.user, `Booking ${booking.reference} was cancelled.`, `/bookings/${booking.id}`, `cancel-guest-${booking.id}`),
+        notify(booking.host, `Booking ${booking.reference} was cancelled.`, `/bookings/${booking.id}`, `cancel-host-${booking.id}`),
+        notifyBookingAdministrators(
+          `Booking ${booking.reference} for ${booking.title} was cancelled.`,
+          '/admin/dashboard?section=cancelled',
+          `cancel-admin-${booking.id}`,
+          [
+            ...(req.user.role === 'admin' ? [req.user._id] : []),
+            ...(hostUser?.role === 'admin' ? [booking.host] : [])
+          ]
+        )
+      ]);
+    } catch {
+      console.error('Booking cancellation notification persistence failed.');
+    }
+    await Promise.all([
+      deliverBookingEmail(() => sendBookingCancellationEmail(guestUser, booking, reason, req.user.role), 'cancellation'),
+      req.user.role === 'user' && hostUser?.role === 'partner'
+        ? deliverBookingEmail(() => sendPartnerBookingCancellationEmail(hostUser, booking, reason), 'partner cancellation')
+        : Promise.resolve()
+    ]);
   }
-  req.flash('success', 'Booking cancelled. No real refund was processed.'); res.redirect(`/bookings/${booking.id}`);
+  req.flash('success', cancelledNow ? 'Booking cancelled. No real refund was processed.' : 'This booking is already cancelled.');
+  res.redirect(req.user.role === 'partner'
+    ? '/partner/dashboard?section=bookings'
+    : `/bookings/${booking.id}`);
 };
 
 exports.receipt = async (req, res) => {
+  await verifyPartnerAccess(req.user);
   const booking = await Booking.findById(req.params.bookingId);
   if (!booking || !canViewBooking(req.user, booking)) {
     throw new ErrorResponse(404, 'Booking not found.');

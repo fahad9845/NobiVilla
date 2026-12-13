@@ -84,7 +84,7 @@ exports.showListing = async (req, res) => {
   }
   const eligible = req.user ? await Booking.find({ user: req.user._id, listing: listing._id, status: { $in: ['confirmed', 'completed'] }, checkOut: { $lte: new Date() } }) : [];
   const reviewed = await Review.find({ booking: { $in: eligible.map(b => b._id) } }).distinct('booking');
-  const unavailable = await Booking.find({listing:listing._id,status:{$in:['confirmed','Confirmed']},checkOut:{$gt:new Date()}}).select('checkIn checkOut -_id').sort({checkIn:1}).lean();
+  const unavailable = await Booking.find({listing:listing._id,status:{$in:['confirmed','checked-in','Confirmed']},checkOut:{$gt:new Date()}}).select('checkIn checkOut -_id').sort({checkIn:1}).lean();
   const bookingForm = req.session.bookingForm;
   const reviewForm = req.session.reviewForm;
   delete req.session.bookingForm;
