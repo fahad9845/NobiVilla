@@ -285,7 +285,7 @@ test('Brevo HTTPS email delivery, verification, booking confirmation details, an
   }
 });
 
-test('mobile bottom navigation, voice button, themes, and desktop layout across viewports', { timeout: 60000 }, async t => {
+test('mobile bottom navigation, themes, and desktop layout across viewports', { timeout: 60000 }, async t => {
   if (process.env.BROWSER_TESTS !== 'true') {
     t.skip('Set BROWSER_TESTS=true to run viewport checks.');
     return;
@@ -325,11 +325,6 @@ test('mobile bottom navigation, voice button, themes, and desktop layout across 
       assert.equal(navInfo.links[0].active, true);
       assert.equal(navInfo.links[0].current, 'page');
 
-      const voiceBox = await page.locator('#nobi-voice-toggle').boundingBox();
-      const navBox = await page.locator('.bottom-links').boundingBox();
-      assert.equal(Math.round(voiceBox.width), 48, `Mobile voice button width ${voiceBox.width}`);
-      assert.equal(Math.round(voiceBox.height), 48, `Mobile voice button height ${voiceBox.height}`);
-      assert.ok(navBox.y - (voiceBox.y + voiceBox.height) >= 16, `Gap above bottom nav ${navBox.y - (voiceBox.y + voiceBox.height)} < 16`);
       const svgCheck = await page.locator('.bottom-links svg').evaluateAll(els => els.map(s => ({ w: Math.round(s.getBoundingClientRect().width), h: Math.round(s.getBoundingClientRect().height), fill: getComputedStyle(s).fill })));
       assert.ok(svgCheck.every(s => s.w === 24 && s.h === 24 && s.fill === 'none'));
       const linkLayout = await page.locator('.bottom-links a').evaluateAll(els => els.map(a => getComputedStyle(a).textDecorationLine));
@@ -359,13 +354,11 @@ test('mobile bottom navigation, voice button, themes, and desktop layout across 
     await page.getByRole('button', { name: 'Switch to dark theme' }).click();
     assert.equal(await page.locator('html').evaluate(el => el.classList.contains('dark')), true);
 
-    // Desktop viewports hide mobile bottom navigation and preserve 58px voice button
+    // Desktop viewports hide mobile bottom navigation
     for (const width of [1024, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`${base}/listings`);
       assert.equal(await page.locator('.bottom-links').isVisible(), false, `Bottom nav visible at ${width}px`);
-      const voiceBox = await page.locator('#nobi-voice-toggle').boundingBox();
-      assert.equal(Math.round(voiceBox.width), 58);
     }
 
     // Admin login & dashboard never show mobile bottom nav

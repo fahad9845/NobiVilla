@@ -19,11 +19,9 @@ private-mail/
 Thumbs.db
 .idea/
 .vscode/
-
-.env
-.env.*
-!.env.example
-node_modules/
-*.log
-.DS_Store
-Thumbs.db
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+coverage/

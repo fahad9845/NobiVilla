@@ -15,14 +15,13 @@ const { publicErrorMessage } = require('./utils/request-errors');
 
 function createApp(options = {}) {
   const app = express();
-  app.locals.voiceLive = require('./utils/voice-live').createLiveService();
   app.disable('x-powered-by');
   if (config.production) app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS || 1));
   app.engine('ejs', require('ejs-mate'));
   app.set('view engine', 'ejs'); app.set('views', path.join(__dirname, 'views'));
   app.use(helmet({ contentSecurityPolicy: { directives: {
     defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'"], imgSrc: ["'self'", 'data:', 'https:'],
-    connectSrc: ["'self'", 'ws:', 'wss:'],
+    connectSrc: ["'self'"],
     objectSrc: ["'none'"], frameAncestors: ["'none'"], upgradeInsecureRequests: config.production ? [] : null
   } } }));
   app.use(express.static(path.join(__dirname, 'public'), { maxAge: config.production ? '1d' : 0 }));
@@ -94,7 +93,6 @@ function createApp(options = {}) {
   app.use('/', require('./routes/user'));
   app.use('/planner', require('./routes/planner'));
   app.use('/', require('./routes/dashboard'));
-  app.use('/', require('./routes/voice-assistant'));
   app.use('/', require('./routes/pages'));
   app.use((req, res) => res.status(404).render('error', { err: { message: 'Page not found.' } }));
   app.use((err, req, res, next) => {
@@ -114,8 +112,7 @@ async function start() {
   await require('./utils/production-guard')();
   const app = createApp();
   const server = app.listen(Number(process.env.PORT || 8080), () => console.log(`NobiVilla running at ${config.baseUrl}`));
-  app.locals.voiceLive.attach(server);
-  const close = () => { app.locals.voiceLive.close(); server.close(async () => { await app.locals.sessionStore.close(); await mongoose.disconnect(); process.exit(0); }); };
+  const close = () => { server.close(async () => { await app.locals.sessionStore.close(); await mongoose.disconnect(); process.exit(0); }); };
   process.on('SIGTERM', close); process.on('SIGINT', close);
   return server;
 }
